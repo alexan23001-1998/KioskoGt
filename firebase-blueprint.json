@@ -1,0 +1,542 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile for KioskoGT customers, tenants, and admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registry of platform administrator UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Stall": {
+      "title": "Stall",
+      "description": "Commercial plot/casilla in the KioskoGT 3-row marketplace grid.",
+      "type": "object",
+      "properties": {
+        "stallNumber": { "type": "integer" },
+        "isPublicListing": { "type": "boolean" },
+        "occupancyStatus": { "type": "string", "enum": ["available", "pending", "occupied"] },
+        "subscriptionStatus": { "type": "string", "enum": ["none", "active", "overdue", "suspended"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "maxLength": 100 },
+        "businessType": { "type": "string", "enum": ["none", "ambulante", "tienda", "abarroteria", "distribuidora", "otro"] },
+        "customCategory": { "type": "string", "maxLength": 60 },
+        "monthlyFee": { "type": "number" },
+        "logoUrl": { "type": "string", "maxLength": 65000 },
+        "isOpen": { "type": "boolean" },
+        "scheduleText": { "type": "string", "maxLength": 120 },
+        "deliveryType": { "type": "string", "enum": ["free", "paid"] },
+        "deliveryFee": { "type": "number" },
+        "deliveryWorkersCount": { "type": "integer" },
+        "allowPickup": { "type": "boolean" },
+        "minOrderAmount": { "type": "number" },
+        "coverageZones": { "type": "string", "maxLength": 200 },
+        "estimatedDeliveryText": { "type": "string", "maxLength": 60 },
+        "paymentMethods": { "type": "array" },
+        "paymentQrs": { "type": "array" },
+        "bankAccounts": { "type": "array" },
+        "themeColor": { "type": "string", "maxLength": 20 },
+        "accentColor": { "type": "string", "maxLength": 20 },
+        "textColor": { "type": "string", "maxLength": 20 },
+        "publicZone": { "type": "string", "maxLength": 100 },
+        "storeQrUrl": { "type": "string", "maxLength": 65000 },
+        "storeQrCaption": { "type": "string", "maxLength": 120 },
+        "qrToken": { "type": "string", "maxLength": 60 },
+        "lastPaymentId": { "type": "string", "maxLength": 128 },
+        "inventoryReviewFrequency": { "type": "string", "enum": ["none", "biweekly", "monthly"] },
+        "lastInventoryReviewAt": { "type": "string", "format": "date-time" },
+        "nextInventoryReviewDueAt": { "type": "string", "format": "date-time" },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "integer" },
+        "hasActivePromotions": { "type": "boolean" },
+        "searchKeywords": { "type": "string", "maxLength": 400 },
+        "planTier": { "type": "string", "enum": ["basic", "live_plus"] },
+        "livePlanActiveUntil": { "type": "string", "format": "date-time" },
+        "isLiveNow": { "type": "boolean" },
+        "liveTitle": { "type": "string", "maxLength": 80 },
+        "livePlatform": { "type": "string", "enum": ["tiktok", "facebook", "instagram", "youtube", "otro"] },
+        "liveUrl": { "type": "string", "maxLength": 300 },
+        "liveScheduledFor": { "type": "string", "maxLength": 60 },
+        "liveHighlightText": { "type": "string", "maxLength": 120 },
+        "liveStartedAt": { "type": "string", "format": "date-time" },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "nextPaymentDueAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "stallNumber",
+        "isPublicListing",
+        "occupancyStatus",
+        "subscriptionStatus",
+        "ownerId",
+        "businessName",
+        "businessType",
+        "customCategory",
+        "monthlyFee",
+        "logoUrl",
+        "isOpen",
+        "scheduleText",
+        "deliveryType",
+        "deliveryFee",
+        "deliveryWorkersCount",
+        "paymentMethods",
+        "themeColor",
+        "accentColor",
+        "textColor",
+        "publicZone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StallPrivateContact": {
+      "title": "StallPrivateContact",
+      "description": "Isolated PII contact details for a rented stall (manager name, WhatsApp/phone, full address).",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "address": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "ownerId", "managerName", "phone", "address", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Product listed in a rented stall's catalog.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "presentation": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 60 },
+        "variantsText": { "type": "string", "maxLength": 160 },
+        "price": { "type": "number" },
+        "costPrice": { "type": "number" },
+        "stock": { "type": "integer" },
+        "minStock": { "type": "integer" },
+        "imageUrl": { "type": "string", "maxLength": 65000 },
+        "available": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "ownerId", "name", "presentation", "price", "imageUrl", "available", "createdAt", "updatedAt"]
+    },
+    "StallSecurityConfig": {
+      "title": "StallSecurityConfig",
+      "description": "Hashed owner passcode for a rented stall.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerPinHash": { "type": "string", "minLength": 10, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "ownerId", "ownerPinHash", "createdAt", "updatedAt"]
+    },
+    "StallStaffMember": {
+      "title": "StallStaffMember",
+      "description": "Employee with assigned role and separate hashed PIN.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["gerente", "cajero", "bodega", "repartidor"] },
+        "pinHash": { "type": "string", "minLength": 10, "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "ownerId", "name", "role", "pinHash", "active", "createdAt", "updatedAt"]
+    },
+    "CashClosing": {
+      "title": "CashClosing",
+      "description": "Daily, biweekly, or monthly cash closing summary for a stall.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodType": { "type": "string", "enum": ["daily", "biweekly", "monthly"] },
+        "periodLabel": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "openingCash": { "type": "number" },
+        "appSales": { "type": "number" },
+        "walkInSales": { "type": "number" },
+        "totalSales": { "type": "number" },
+        "expensesTotal": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "countedCash": { "type": "number" },
+        "difference": { "type": "number" },
+        "netBalance": { "type": "number" },
+        "ordersCount": { "type": "integer" },
+        "closedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "closedByRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "stallId", "ownerId", "periodType", "periodLabel", "openingCash",
+        "appSales", "walkInSales", "totalSales", "expensesTotal", "expectedCash",
+        "countedCash", "difference", "netBalance", "ordersCount", "closedByName",
+        "closedByRole", "notes", "createdAt"
+      ]
+    },
+    "StallExpense": {
+      "title": "StallExpense",
+      "description": "Operational or inventory expense recorded for monthly profit & loss.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "concept": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["mercaderia", "personal", "operacion", "otro"] },
+        "amount": { "type": "number" },
+        "expenseDate": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "ownerId", "concept", "category", "amount", "expenseDate", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer purchase order sent to a specific active stall.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stallName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "stallOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "deliveryAddress": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "paymentMethod": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "total": { "type": "number" },
+        "status": { "type": "string", "enum": ["nueva", "preparando", "en_camino", "entregada", "cancelada"] },
+        "fulfillmentType": { "type": "string", "enum": ["delivery", "pickup"] },
+        "paymentReceiptUrl": { "type": "string", "maxLength": 65000 },
+        "paymentReference": { "type": "string", "maxLength": 80 },
+        "paymentProofStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "paymentRejectionReason": { "type": "string", "maxLength": 200 },
+        "inventoryDeducted": { "type": "boolean" },
+        "cancelReason": { "type": "string", "maxLength": 200 },
+        "cancelledByRole": { "type": "string", "enum": ["cliente", "negocio"] },
+        "hasReview": { "type": "boolean" },
+        "couponCode": { "type": "string", "maxLength": 40 },
+        "discountAmount": { "type": "number" },
+        "promotionTitle": { "type": "string", "maxLength": 100 },
+        "customerLat": { "type": "number" },
+        "customerLng": { "type": "number" },
+        "driverLat": { "type": "number" },
+        "driverLng": { "type": "number" },
+        "driverHeading": { "type": "number" },
+        "driverName": { "type": "string", "maxLength": 100 },
+        "etaMinutes": { "type": "integer" },
+        "etaText": { "type": "string", "maxLength": 60 },
+        "distanceText": { "type": "string", "maxLength": 60 },
+        "trackingActive": { "type": "boolean" },
+        "locationUpdatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "stallId",
+        "stallName",
+        "stallOwnerId",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "deliveryAddress",
+        "paymentMethod",
+        "notes",
+        "items",
+        "subtotal",
+        "deliveryFee",
+        "total",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderChatMessage": {
+      "title": "OrderChatMessage",
+      "description": "Real-time chat message between customer and delivery driver for an order.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["cliente", "repartidor"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "senderId", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "ZigiPayment": {
+      "title": "ZigiPayment",
+      "description": "Monthly rental or renewal Zigi payment record awaiting or verified by admin.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stallNumber": { "type": "integer" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "payerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "payerEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "businessType": { "type": "string", "enum": ["ambulante", "tienda", "abarroteria", "distribuidora", "otro"] },
+        "amount": { "type": "number" },
+        "paymentKind": { "type": "string", "enum": ["initial_rental", "monthly_renewal"] },
+        "zigiReference": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "receiptUrl": { "type": "string", "maxLength": 65000 },
+        "receiptHash": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "stallId",
+        "stallNumber",
+        "businessName",
+        "payerId",
+        "payerEmail",
+        "businessType",
+        "amount",
+        "paymentKind",
+        "zigiReference",
+        "receiptUrl",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsedReceipt": {
+      "title": "UsedReceipt",
+      "description": "Immutable registry of used Zigi receipt references and SHA-256 image hashes to block duplicate receipts.",
+      "type": "object",
+      "properties": {
+        "receiptKey": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["reference", "image_hash"] },
+        "payerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["receiptKey", "kind", "payerId", "stallId", "paymentId", "createdAt"]
+    },
+    "StallReview": {
+      "title": "StallReview",
+      "description": "Customer rating and review linked to a delivered order for a stall.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "orderId", "customerId", "customerName", "rating", "comment", "createdAt"]
+    },
+    "StallPromotion": {
+      "title": "StallPromotion",
+      "description": "Promotion, combo, or discount coupon configured by a stall owner.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["coupon", "combo", "promo"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 200 },
+        "code": { "type": "string", "maxLength": 32 },
+        "discountType": { "type": "string", "enum": ["percent", "fixed"] },
+        "discountValue": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "bundlePrice": { "type": "number" },
+        "active": { "type": "boolean" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "ownerId", "kind", "title", "description", "code", "discountType", "discountValue", "minOrderAmount", "active", "createdAt", "updatedAt"]
+    },
+    "StallAuditLog": {
+      "title": "StallAuditLog",
+      "description": "Immutable internal audit log entry for a stall's critical actions.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "ownerId", "actorName", "actorRole", "action", "summary", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer or merchant support inquiry submitted to KioskoGT.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["abierto", "en_proceso", "resuelto"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "subject", "message", "status", "createdAt"]
+    },
+    "LivePlanRequest": {
+      "title": "LivePlanRequest",
+      "description": "Stall owner request to activate a paid Live streaming access plan via Zigi.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stallNumber": { "type": "integer" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "planId": { "type": "string", "enum": ["live_micro_pass_7d", "live_micro_monthly", "live_pass_24h", "live_pass_weekend", "live_plus_monthly"] },
+        "planLabel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "durationDays": { "type": "integer" },
+        "zigiReference": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "receiptUrl": { "type": "string", "maxLength": 65000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "stallId", "stallNumber", "businessName", "ownerId", "ownerEmail",
+        "planId", "planLabel", "amount", "durationDays", "zigiReference",
+        "receiptUrl", "status", "adminNote", "createdAt", "updatedAt"
+      ]
+    },
+    "LiveReport": {
+      "title": "LiveReport",
+      "description": "User-submitted report flagging an external live stream link for admin review.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stallNumber": { "type": "integer" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "liveUrl": { "type": "string", "maxLength": 300 },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "reason": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "reviewed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "stallId", "stallNumber", "businessName", "liveUrl",
+        "reporterId", "reporterEmail", "reason", "status", "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account documents."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Platform administrators registry."
+    },
+    "/stalls/{stallId}": {
+      "schema": { "$ref": "#/entities/Stall" },
+      "description": "Publicly listed marketplace stalls (3-row grid)."
+    },
+    "/stalls/{stallId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/StallPrivateContact" },
+      "description": "Isolated PII contact details for a rented stall."
+    },
+    "/stalls/{stallId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Products inside a rented stall."
+    },
+    "/stalls/{stallId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StallStaffMember" },
+      "description": "Staff members, roles, and hashed PINs for a stall."
+    },
+    "/stalls/{stallId}/cashClosings/{closingId}": {
+      "schema": { "$ref": "#/entities/CashClosing" },
+      "description": "Daily, biweekly, and monthly cash closings for a stall."
+    },
+    "/stalls/{stallId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/StallExpense" },
+      "description": "Operational expenses used for monthly stall profitability calculations."
+    },
+    "/stalls/{stallId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/StallReview" },
+      "description": "Customer ratings and reviews tied 1-to-1 to delivered orders."
+    },
+    "/stalls/{stallId}/promotions/{promoId}": {
+      "schema": { "$ref": "#/entities/StallPromotion" },
+      "description": "Promotions, combos, and discount coupons offered by a stall."
+    },
+    "/stalls/{stallId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/StallAuditLog" },
+      "description": "Immutable internal audit logs for stall owners."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders placed to active stalls."
+    },
+    "/orders/{orderId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/OrderChatMessage" },
+      "description": "Real-time chat messages between customer and delivery driver scoped per order."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/ZigiPayment" },
+      "description": "Zigi rental and renewal payment submissions."
+    },
+    "/usedReceipts/{receiptKey}": {
+      "schema": { "$ref": "#/entities/UsedReceipt" },
+      "description": "Immutable uniqueness locks for Zigi receipt references and image hashes."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Support requests sent by users to the KioskoGT platform team."
+    },
+    "/livePlanRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LivePlanRequest" },
+      "description": "Paid Live streaming plan activation requests submitted by stall owners."
+    },
+    "/liveReports/{reportId}": {
+      "schema": { "$ref": "#/entities/LiveReport" },
+      "description": "Safety reports for external live stream links submitted by users."
+    }
+  }
+}

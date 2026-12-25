@@ -1,0 +1,6 @@
+{
+  "name": "KioskoGT",
+  "description": "Aquí encontrarás todo lo que necesitas en un solo lugar. Plataforma comercial local de Guatemala.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

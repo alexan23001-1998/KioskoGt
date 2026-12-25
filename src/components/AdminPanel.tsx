@@ -1,0 +1,1086 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  CalendarClock,
+  CheckCircle2,
+  CreditCard,
+  ExternalLink,
+  Flag,
+  Plus,
+  Radio,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Store,
+  XCircle,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import {
+  ADMIN_EMAIL,
+  BUSINESS_PLANS,
+  formatQuetzales,
+  formatShortDate,
+  getBusinessTypeLabel,
+  getDaysOverdue,
+  getEffectiveSubscriptionState,
+  getSafeLiveUrl,
+  hasActiveLivePlan,
+  type LivePlanRequest,
+  type LiveReport,
+  type RentableBusinessType,
+  type Stall,
+  type StallPrivateContact,
+  type ZigiPayment,
+} from '../types/kiosko';
+import {
+  adminApproveLivePlanRequest,
+  adminApprovePayment,
+  adminCreateAvailableStall,
+  adminCreateAvailableStallsBatch,
+  adminCreateDemoBusiness,
+  adminGrantOrRevokeLivePlan,
+  adminRejectLivePlanRequest,
+  adminRejectPayment,
+  adminResolveLiveReport,
+  adminUpdateStallSubscription,
+  getStallPrivateContact,
+  subscribeAllLivePlanRequestsAdmin,
+  subscribeAllPaymentsAdmin,
+  subscribeLiveReportsAdmin,
+} from '../services/kioskoService';
+
+interface AdminPanelProps {
+  user: User;
+  stalls: Stall[];
+  onSeedMarketplace: () => void;
+  seeding: boolean;
+  onOpenTenant: (stallId: string) => void;
+  onBack: () => void;
+}
+
+export const AdminPanel: React.FC<AdminPanelProps> = ({
+  user,
+  stalls,
+  onSeedMarketplace,
+  seeding,
+  onOpenTenant,
+  onBack,
+}) => {
+  const [payments, setPayments] = useState<ZigiPayment[]>([]);
+  const [liveRequests, setLiveRequests] = useState<LivePlanRequest[]>([]);
+  const [liveReports, setLiveReports] = useState<LiveReport[]>([]);
+  const [activeTab, setActiveTab] = useState<'payments' | 'live' | 'stalls'>('payments');
+  const [contactsMap, setContactsMap] = useState<
+    Record<string, StallPrivateContact | null>
+  >({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Demo business creator state (for alexan23001@gmail.com)
+  const [showDemoCreator, setShowDemoCreator] = useState(false);
+  const availableStalls = useMemo(
+    () => stalls.filter((s) => s.occupancyStatus === 'available'),
+    [stalls]
+  );
+  const [demoStallId, setDemoStallId] = useState('');
+  const [demoName, setDemoName] = useState('Negocio Demo KioskoGT');
+  const [demoType, setDemoType] = useState<RentableBusinessType>('tienda');
+  const [demoCustomCategory, setDemoCustomCategory] = useState('Cafetería Demo');
+  const [demoWithProducts, setDemoWithProducts] = useState(true);
+  const [lastCreatedDemoId, setLastCreatedDemoId] = useState<string | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!demoStallId && availableStalls.length > 0) {
+      setDemoStallId(availableStalls[0].id);
+    }
+  }, [availableStalls, demoStallId]);
+
+  useEffect(() => {
+    const unsub = subscribeAllPaymentsAdmin(setPayments);
+    const unsubLiveReqs = subscribeAllLivePlanRequestsAdmin(setLiveRequests);
+    const unsubLiveReports = subscribeLiveReportsAdmin(setLiveReports);
+    return () => {
+      unsub();
+      unsubLiveReqs();
+      unsubLiveReports();
+    };
+  }, []);
+
+  const summary = useMemo(() => {
+    let active = 0;
+    let available = 0;
+    let overdue = 0;
+    let suspended = 0;
+    let pending = 0;
+
+    stalls.forEach((s) => {
+      if (s.occupancyStatus === 'available') available++;
+      else if (s.occupancyStatus === 'pending') pending++;
+      else if (s.occupancyStatus === 'occupied') {
+        const st = getEffectiveSubscriptionState(s);
+        if (st === 'suspended') suspended++;
+        else if (st === 'overdue') overdue++;
+        else active++;
+      }
+    });
+    const pendingPayments = payments.filter(
+      (p) => p.status === 'pending'
+    ).length;
+    const pendingLive =
+      liveRequests.filter((r) => r.status === 'pending').length +
+      liveReports.filter((r) => r.status === 'pending').length;
+
+    return { active, available, overdue, suspended, pending, pendingPayments, pendingLive };
+  }, [stalls, payments, liveRequests, liveReports]);
+
+  const handleLoadContact = async (stallId: string) => {
+    const contact = await getStallPrivateContact(stallId);
+    setContactsMap((prev) => ({ ...prev, [stallId]: contact }));
+  };
+
+  const handleApprove = async (payment: ZigiPayment) => {
+    const stall = stalls.find((s) => s.id === payment.stallId);
+    if (!stall) return;
+    setBusyId(payment.id);
+    setFeedback(null);
+    try {
+      await adminApprovePayment(payment, stall);
+      setFeedback(
+        `Pago ${payment.zigiReference} aprobado. Casilla #${stall.stallNumber} habilitada por 30 días.`
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReject = async (payment: ZigiPayment) => {
+    const stall = stalls.find((s) => s.id === payment.stallId);
+    setBusyId(payment.id);
+    setFeedback(null);
+    try {
+      await adminRejectPayment(
+        payment,
+        stall,
+        'Referencia Zigi no encontrada en estado de cuenta.'
+      );
+      setFeedback(`Pago ${payment.zigiReference} rechazado.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleApproveLiveRequest = async (req: LivePlanRequest) => {
+    const stall = stalls.find((s) => s.id === req.stallId);
+    if (!stall) return;
+    setBusyId(req.id);
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const until = await adminApproveLivePlanRequest(req, stall);
+      setFeedback(
+        `${req.planLabel} aprobado para ${req.businessName} (activo hasta ${until.toLocaleDateString('es-GT')}).`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'No se pudo aprobar el plan Live.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRejectLiveRequest = async (req: LivePlanRequest) => {
+    setBusyId(req.id);
+    setFeedback(null);
+    try {
+      await adminRejectLivePlanRequest(
+        req.id,
+        'Referencia Zigi no verificada. Contacta a soporte o reenvía tu comprobante.'
+      );
+      setFeedback(`Solicitud Live ${req.zigiReference} rechazada.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleGrantLivePlan = async (stall: Stall, days: number | null) => {
+    setBusyId(`live-${stall.id}`);
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      await adminGrantOrRevokeLivePlan(stall, days);
+      setFeedback(
+        days === null
+          ? `Acceso Live revocado para ${stall.businessName}.`
+          : `Plan Live extendido +${days} día(s) para ${stall.businessName}.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'No se pudo actualizar el plan Live.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAddStall = async () => {
+    const maxNum = stalls.reduce(
+      (max, s) => (s.stallNumber > max ? s.stallNumber : max),
+      0
+    );
+    setBusyId('add-stall');
+    try {
+      await adminCreateAvailableStall(maxNum + 1);
+      setFeedback(`Casilla #${maxNum + 1} creada como Espacio Disponible.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAddStallsBatch = async (count: number) => {
+    const maxNum = stalls.reduce(
+      (max, s) => (s.stallNumber > max ? s.stallNumber : max),
+      0
+    );
+    setBusyId(`add-batch-${count}`);
+    try {
+      await adminCreateAvailableStallsBatch(maxNum + 1, count);
+      setFeedback(
+        count === 1
+          ? `Casilla #${maxNum + 1} creada como Espacio Disponible.`
+          : `${count} espacios nuevos creados (#${maxNum + 1} al #${maxNum + count}).`
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateDemo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setFeedback(null);
+    const targetStall =
+      availableStalls.find((s) => s.id === demoStallId) || availableStalls[0];
+    if (!targetStall) {
+      setErrorMsg(
+        'No hay casillas disponibles ahora mismo. Crea "+1 casilla" primero para agregar un negocio Demo.'
+      );
+      return;
+    }
+    setBusyId('create-demo');
+    try {
+      await adminCreateDemoBusiness({
+        stall: targetStall,
+        user,
+        businessName:
+          demoName.trim() || `Negocio Demo #${targetStall.stallNumber}`,
+        managerName: user.displayName || 'Administrador Demo',
+        phone: '5555-0100',
+        address: 'Plaza KioskoGT Demo',
+        businessType: demoType,
+        customCategory: demoType === 'otro' ? demoCustomCategory : '',
+        monthlyFee: BUSINESS_PLANS[demoType].monthlyFee,
+        seedSampleProducts: demoWithProducts,
+      });
+      setLastCreatedDemoId(targetStall.id);
+      setShowDemoCreator(false);
+      setDemoStallId('');
+      setFeedback(
+        `Negocio Demo creado y activado en la Casilla #${targetStall.stallNumber}. Ya puedes abrir su panel y verificar todos los ajustes.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo crear el negocio Demo.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleQuickCreateMicroDemo = async () => {
+    setErrorMsg(null);
+    setFeedback(null);
+    const targetStall = availableStalls[0];
+    if (!targetStall) {
+      setErrorMsg(
+        'No hay casillas disponibles ahora mismo. Toca "+1 casilla" primero para crear el Demo de Micro negocios.'
+      );
+      return;
+    }
+    setBusyId('create-micro-demo');
+    try {
+      await adminCreateDemoBusiness({
+        stall: targetStall,
+        user,
+        businessName: `Micro Negocio Demo #${targetStall.stallNumber}`,
+        managerName: user.displayName || 'Administrador Demo',
+        phone: '5555-0100',
+        address: 'Plaza KioskoGT Demo',
+        businessType: 'ambulante',
+        customCategory: '',
+        monthlyFee: BUSINESS_PLANS.ambulante.monthlyFee,
+        seedSampleProducts: true,
+      });
+      setLastCreatedDemoId(targetStall.id);
+      setFeedback(
+        `Demo de Micro negocios creado en la Casilla #${targetStall.stallNumber} con 3 productos de ejemplo y tu QR Zigi. Ya puedes probar renovaciones (Q20/Q50/Q75) y planes En Vivo (Q10/Q30).`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo crear el Demo de Micro negocios.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-2 rounded-2xl bg-white border border-[#124E3F]/15 px-4 py-2.5 text-sm font-semibold text-[#124E3F] hover:bg-[#E6F2EC] transition cursor-pointer shadow-xs"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Volver a la plaza</span>
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {stalls.length === 0 && (
+            <button
+              type="button"
+              onClick={onSeedMarketplace}
+              disabled={seeding}
+              className="inline-flex items-center gap-2 rounded-2xl bg-[#111815] px-4 py-2.5 text-sm font-semibold text-[#FCD34D] cursor-pointer shadow-xs"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>
+                {seeding ? 'Inicializando...' : 'Inicializar 36 casillas'}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleQuickCreateMicroDemo()}
+            disabled={busyId !== null}
+            className="inline-flex items-center gap-2 rounded-2xl bg-amber-100 border border-amber-300 px-4 py-2.5 text-sm font-bold text-amber-950 hover:bg-amber-200 transition cursor-pointer shadow-xs disabled:opacity-60"
+          >
+            <Sparkles className="w-4 h-4 text-amber-800" />
+            <span>
+              {busyId === 'create-micro-demo'
+                ? 'Creando Demo...'
+                : 'Demo Micro negocios'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDemoCreator((v) => !v)}
+            className="inline-flex items-center gap-2 rounded-2xl bg-[#111815] px-4 py-2.5 text-sm font-semibold text-[#FCD34D] hover:bg-black transition cursor-pointer shadow-xs"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>{showDemoCreator ? 'Cerrar Demo' : 'Crear Negocio Demo'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleAddStallsBatch(12)}
+            disabled={busyId !== null}
+            className="inline-flex items-center gap-2 rounded-2xl bg-[#E6F2EC] border border-[#124E3F]/20 px-4 py-2.5 text-sm font-semibold text-[#124E3F] hover:bg-[#D5E8DF] transition cursor-pointer shadow-xs disabled:opacity-60"
+          >
+            <Plus className="w-4 h-4" />
+            <span>
+              {busyId === 'add-batch-12' ? 'Creando...' : '+12 espacios disponibles'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleAddStall}
+            disabled={busyId !== null}
+            className="inline-flex items-center gap-2 rounded-2xl bg-[#124E3F] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0C3A2E] transition cursor-pointer shadow-xs disabled:opacity-60"
+          >
+            <Plus className="w-4 h-4 text-[#FCD34D]" />
+            <span>+1 casilla</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Header & KPIs */}
+      <div className="rounded-3xl border border-[#124E3F]/10 bg-white p-5 sm:p-6 space-y-5 shadow-[0_2px_10px_rgba(17,24,21,0.04),0_12px_32px_-12px_rgba(18,78,63,0.10)]">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-[#E6F2EC] flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-6 h-6 text-[#124E3F]" />
+          </div>
+          <div>
+            <h1 className="font-display text-2xl font-extrabold text-[#111815]">
+              Panel de Administrador KioskoGT
+            </h1>
+            <p className="text-xs text-[#111815]/65 mt-0.5">
+              Dueño y Administrador: {ADMIN_EMAIL} · Validación de pagos Zigi, liberación de casillas y control de vencimientos (regla de 3 días).
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 rounded-2xl border border-[#124E3F]/10 bg-[#F8FAF8] divide-y sm:divide-y-0 sm:divide-x divide-[#124E3F]/10 overflow-hidden">
+          <div className="p-4">
+            <p className="text-xs font-semibold text-emerald-800">Activas</p>
+            <p className="font-mono-num text-2xl font-extrabold text-[#111815] mt-1">
+              {summary.active}
+            </p>
+          </div>
+          <div className="p-4">
+            <p className="text-xs font-semibold text-[#124E3F]">Disponibles</p>
+            <p className="font-mono-num text-2xl font-extrabold text-[#111815] mt-1">
+              {summary.available}
+            </p>
+          </div>
+          <div className="p-4">
+            <p className="text-xs font-semibold text-amber-800">
+              Atrasadas (1-3d)
+            </p>
+            <p className="font-mono-num text-2xl font-extrabold text-[#111815] mt-1">
+              {summary.overdue}
+            </p>
+          </div>
+          <div className="p-4">
+            <p className="text-xs font-semibold text-red-800">Suspendidas</p>
+            <p className="font-mono-num text-2xl font-extrabold text-[#111815] mt-1">
+              {summary.suspended}
+            </p>
+          </div>
+          <div className="p-4 col-span-2 sm:col-span-1">
+            <p className="text-xs font-semibold text-[#124E3F]">
+              Zigi por validar
+            </p>
+            <p className="font-mono-num text-2xl font-extrabold text-[#111815] mt-1">
+              {summary.pendingPayments}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {showDemoCreator && (
+        <form
+          onSubmit={handleCreateDemo}
+          className="rounded-3xl border border-[#124E3F]/20 bg-[#E6F2EC]/70 p-5 sm:p-6 space-y-4 shadow-xs"
+        >
+          <div className="space-y-1">
+            <h2 className="font-display text-lg font-extrabold text-[#111815]">
+              Crear Negocio Demo para pruebas ({ADMIN_EMAIL})
+            </h2>
+            <p className="text-xs text-[#111815]/75">
+              Activa al instante un negocio de prueba en cualquier casilla disponible sin pago Zigi para verificar inventario, personal, roles, caja, rentabilidad y QR.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#124E3F] mb-1">
+                Casilla disponible
+              </label>
+              <select
+                value={demoStallId}
+                onChange={(e) => setDemoStallId(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-[#124E3F]/20 bg-white px-3 text-sm font-semibold text-[#111815]"
+              >
+                {availableStalls.length === 0 ? (
+                  <option value="">Sin casillas disponibles</option>
+                ) : (
+                  availableStalls.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      Casilla #{String(s.stallNumber).padStart(2, '0')}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#124E3F] mb-1">
+                Nombre del negocio Demo
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={100}
+                value={demoName}
+                onChange={(e) => setDemoName(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-[#124E3F]/20 bg-white px-3 text-sm font-medium text-[#111815]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#124E3F] mb-1">
+                Rubro del negocio
+              </label>
+              <select
+                value={demoType}
+                onChange={(e) =>
+                  setDemoType(e.target.value as RentableBusinessType)
+                }
+                className="w-full min-h-[42px] rounded-xl border border-[#124E3F]/20 bg-white px-3 text-sm font-semibold text-[#111815]"
+              >
+                <option value="ambulante">Micro negocios (Q75/mes · Q50 impulso · Q20/sem)</option>
+                <option value="tienda">Tienda (Q300/mes)</option>
+                <option value="abarroteria">Abarrotería (Q500/mes)</option>
+                <option value="distribuidora">Distribuidora (Q700/mes)</option>
+                <option value="otro">Otro negocio</option>
+              </select>
+            </div>
+          </div>
+
+          {demoType === 'otro' && (
+            <div>
+              <label className="block text-xs font-semibold text-[#124E3F] mb-1">
+                Categoría personalizada
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={demoCustomCategory}
+                onChange={(e) => setDemoCustomCategory(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-[#124E3F]/20 bg-white px-3 text-sm font-medium text-[#111815]"
+              />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#111815] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={demoWithProducts}
+                onChange={(e) => setDemoWithProducts(e.target.checked)}
+                className="w-4 h-4 accent-[#124E3F]"
+              />
+              <span>Cargar 3 productos de ejemplo con costos y stock</span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={busyId === 'create-demo' || availableStalls.length === 0}
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#124E3F] text-white text-sm font-bold hover:bg-[#0C3A2E] transition cursor-pointer disabled:opacity-50"
+            >
+              {busyId === 'create-demo'
+                ? 'Activando Demo...'
+                : 'Activar Negocio Demo ahora'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {errorMsg && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-950">
+          {errorMsg}
+        </div>
+      )}
+
+      {feedback && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 flex flex-wrap items-center justify-between gap-3 text-sm font-semibold text-emerald-950">
+          <span>{feedback}</span>
+          {lastCreatedDemoId && (
+            <button
+              type="button"
+              onClick={() => onOpenTenant(lastCreatedDemoId)}
+              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#124E3F] text-white text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
+            >
+              Probar ajustes del Demo
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Segmented Tabs */}
+      <div className="overflow-x-auto pb-1">
+        <div className="inline-flex items-center gap-1 p-1.5 rounded-2xl bg-[#E6F2EC]/85 border border-[#124E3F]/8 min-w-max">
+          <button
+            type="button"
+            onClick={() => setActiveTab('payments')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${
+              activeTab === 'payments'
+                ? 'bg-[#124E3F] text-[#FCD34D] shadow-sm'
+                : 'text-[#111815]/75 hover:text-[#111815] hover:bg-white/70'
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>Pagos Zigi ({payments.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('live')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${
+              activeTab === 'live'
+                ? 'bg-red-600 text-white shadow-sm'
+                : 'text-red-700 hover:text-red-800 hover:bg-red-50/80'
+            }`}
+          >
+            <Radio className="w-4 h-4" />
+            <span>
+              Planes Live ({summary.pendingLive > 0 ? `${summary.pendingLive} pend.` : liveRequests.length})
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('stalls')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${
+              activeTab === 'stalls'
+                ? 'bg-[#124E3F] text-[#FCD34D] shadow-sm'
+                : 'text-[#111815]/75 hover:text-[#111815] hover:bg-white/70'
+            }`}
+          >
+            <Store className="w-4 h-4" />
+            <span>Todas las casillas ({stalls.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Tab 1: Zigi Payments */}
+      {activeTab === 'payments' && (
+        <div className="space-y-3">
+          {payments.length === 0 ? (
+            <div className="rounded-3xl border border-[#124E3F]/10 bg-white p-10 text-center text-sm font-medium text-[#111815]/65 shadow-xs">
+              No hay pagos Zigi registrados aún.
+            </div>
+          ) : (
+            payments.map((pay) => (
+              <div
+                key={pay.id}
+                className="rounded-2xl border border-[#124E3F]/10 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
+              >
+                <div className="flex items-start gap-3.5">
+                  {pay.receiptUrl && (
+                    <img
+                      src={pay.receiptUrl}
+                      alt="Comprobante Zigi"
+                      referrerPolicy="no-referrer"
+                      className="w-20 h-20 rounded-2xl border border-[#124E3F]/15 object-cover shrink-0"
+                    />
+                  )}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-display font-extrabold text-base text-[#111815]">
+                        {pay.businessName}
+                      </span>
+                      <span className="font-mono-num text-xs font-semibold text-[#124E3F]">
+                        Casilla #{pay.stallNumber}
+                      </span>
+                    </div>
+                    <p className="text-xs font-medium text-[#111815]/80">
+                      Referencia Zigi:{' '}
+                      <span className="font-mono-num font-bold">
+                        {pay.zigiReference}
+                      </span>{' '}
+                      · Monto:{' '}
+                      <span className="font-mono-num font-bold">
+                        {formatQuetzales(pay.amount)}
+                      </span>
+                    </p>
+                    <p className="text-xs text-[#111815]/65">
+                      Tipo:{' '}
+                      {pay.paymentKind === 'initial_rental'
+                        ? 'Alquiler nuevo'
+                        : 'Renovación mensual'}{' '}
+                      · Usuario: {pay.payerEmail}
+                    </p>
+                    {pay.adminNote && (
+                      <p className="text-[11px] font-medium text-[#124E3F]/85">
+                        {pay.adminNote}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {pay.status === 'pending' ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busyId === pay.id}
+                        onClick={() => void handleApprove(pay)}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-emerald-800 transition cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Validar y liberar (+30d)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === pay.id}
+                        onClick={() => void handleReject(pay)}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-red-800 transition cursor-pointer"
+                      >
+                        <XCircle className="w-4 h-4" />
+                        <span>Rechazar</span>
+                      </button>
+                    </>
+                  ) : (
+                    <span
+                      className={`text-xs font-bold ${
+                        pay.status === 'approved'
+                          ? 'text-emerald-700'
+                          : 'text-red-700'
+                      }`}
+                    >
+                      {pay.status === 'approved' ? 'Aprobado' : 'Rechazado'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Tab 2: Live Plan Requests & Safety Reports */}
+      {activeTab === 'live' && (
+        <div className="space-y-5">
+          {/* Plan Requests */}
+          <div className="space-y-3">
+            <h2 className="font-display text-base font-extrabold text-[#111815] px-1">
+              Solicitudes de Planes En Vivo ({liveRequests.length})
+            </h2>
+            {liveRequests.length === 0 ? (
+              <div className="rounded-3xl border border-[#124E3F]/10 bg-white p-8 text-center text-sm font-medium text-[#111815]/65 shadow-xs">
+                No hay solicitudes de planes Live todavía.
+              </div>
+            ) : (
+              liveRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="rounded-2xl border border-[#124E3F]/10 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
+                >
+                  <div className="flex items-start gap-3.5">
+                    {req.receiptUrl && (
+                      <img
+                        src={req.receiptUrl}
+                        alt="Comprobante Plan Live"
+                        referrerPolicy="no-referrer"
+                        className="w-20 h-20 rounded-2xl border border-[#124E3F]/15 object-cover shrink-0"
+                      />
+                    )}
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="font-display font-extrabold text-base text-[#111815]">
+                          {req.businessName}
+                        </span>
+                        <span className="font-mono-num text-xs font-semibold text-[#124E3F]">
+                          Casilla #{req.stallNumber}
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-red-700">
+                        {req.planLabel} · {formatQuetzales(req.amount)} (+{req.durationDays}d)
+                      </p>
+                      <p className="text-xs text-[#111815]/75 font-mono-num">
+                        Ref Zigi: {req.zigiReference} · {req.ownerEmail}
+                      </p>
+                      {req.adminNote && (
+                        <p className="text-[11px] font-medium text-[#124E3F]">
+                          {req.adminNote}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {req.status === 'pending' ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyId === req.id}
+                          onClick={() => void handleApproveLiveRequest(req)}
+                          className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-emerald-800 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Activar +{req.durationDays}d</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === req.id}
+                          onClick={() => void handleRejectLiveRequest(req)}
+                          className="min-h-[40px] px-4 py-2 rounded-xl bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-red-800 cursor-pointer"
+                        >
+                          <XCircle className="w-4 h-4" />
+                          <span>Rechazar</span>
+                        </button>
+                      </>
+                    ) : (
+                      <span
+                        className={`text-xs font-bold ${
+                          req.status === 'approved' ? 'text-emerald-700' : 'text-red-700'
+                        }`}
+                      >
+                        {req.status === 'approved' ? 'Aprobado' : 'Rechazado'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Safety Reports */}
+          <div className="space-y-3">
+            <h2 className="font-display text-base font-extrabold text-[#111815] px-1 flex items-center gap-2">
+              <Flag className="w-4 h-4 text-red-600" />
+              <span>Reportes de transmisiones ({liveReports.length})</span>
+            </h2>
+            {liveReports.length === 0 ? (
+              <div className="rounded-3xl border border-[#124E3F]/10 bg-white p-6 text-center text-xs font-medium text-[#111815]/60">
+                Sin reportes de transmisiones externas.
+              </div>
+            ) : (
+              liveReports.map((rep) => {
+                const safeRepUrl = getSafeLiveUrl(rep.liveUrl);
+                const stallObj = stalls.find((s) => s.id === rep.stallId);
+                return (
+                  <div
+                    key={rep.id}
+                    className="rounded-2xl border border-red-100 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
+                  >
+                    <div className="space-y-1">
+                      <p className="font-display text-sm font-extrabold text-[#111815]">
+                        {rep.businessName} · Casilla #{rep.stallNumber}
+                      </p>
+                      <p className="text-xs font-medium text-red-800">
+                        Motivo: {rep.reason}
+                      </p>
+                      <p className="text-[11px] text-[#111815]/60">
+                        Reportado por: {rep.reporterEmail} · {formatShortDate(rep.createdAt)}
+                      </p>
+                      {safeRepUrl && (
+                        <a
+                          href={safeRepUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#124E3F] hover:underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Revisar enlace</span>
+                        </a>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {stallObj && hasActiveLivePlan(stallObj) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleGrantLivePlan(stallObj, null)}
+                          className="min-h-[36px] px-3 rounded-xl bg-red-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Revocar Live
+                        </button>
+                      )}
+                      {rep.status === 'pending' ? (
+                        <button
+                          type="button"
+                          onClick={() => void adminResolveLiveReport(rep.id)}
+                          className="min-h-[36px] px-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold cursor-pointer"
+                        >
+                          Marcar revisado
+                        </button>
+                      ) : (
+                        <span className="text-xs font-bold text-emerald-700">
+                          Revisado
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: All Stalls Control */}
+      {activeTab === 'stalls' && (
+        <div className="space-y-3">
+          {stalls.map((stall) => {
+            const subState = getEffectiveSubscriptionState(stall);
+            const overdueDays = getDaysOverdue(stall.nextPaymentDueAt);
+            const contact = contactsMap[stall.id];
+
+            const statusText =
+              stall.occupancyStatus === 'available'
+                ? 'Disponible'
+                : stall.occupancyStatus === 'pending'
+                  ? 'Pendiente Zigi'
+                  : subState === 'suspended'
+                    ? `Suspendida (${overdueDays}d atraso)`
+                    : subState === 'overdue'
+                      ? `Atrasada (${overdueDays}d)`
+                      : 'Activa';
+
+            return (
+              <div
+                key={stall.id}
+                className="rounded-2xl border border-[#124E3F]/10 bg-white p-4 sm:p-5 space-y-3 shadow-xs"
+              >
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-baseline gap-2.5">
+                      <span className="font-mono-num text-xs font-bold text-[#124E3F]">
+                        Casilla #{String(stall.stallNumber).padStart(2, '0')}
+                      </span>
+                      <span className="font-display text-base font-extrabold text-[#111815]">
+                        {stall.businessName || 'Espacio Disponible'}
+                      </span>
+                      <span className="text-[#111815]/30" aria-hidden="true">
+                        ·
+                      </span>
+                      <span
+                        className={`text-xs font-bold ${
+                          statusText.startsWith('Activa')
+                            ? 'text-emerald-700'
+                            : statusText.startsWith('Disponible')
+                              ? 'text-[#124E3F]'
+                              : statusText.startsWith('Suspendida')
+                                ? 'text-red-700'
+                                : 'text-amber-700'
+                        }`}
+                      >
+                        {statusText}
+                      </span>
+                    </div>
+
+                    {stall.occupancyStatus !== 'available' && (
+                      <p className="text-xs text-[#111815]/70 mt-1 font-mono-num">
+                        {getBusinessTypeLabel(
+                          stall.businessType,
+                          stall.customCategory
+                        )}{' '}
+                        · Cuota: {formatQuetzales(stall.monthlyFee)}/mes ·
+                        Activación: {formatShortDate(stall.activatedAt)} ·
+                        Vencimiento: {formatShortDate(stall.nextPaymentDueAt)}
+                      </p>
+                    )}
+
+                    {stall.occupancyStatus === 'occupied' && hasActiveLivePlan(stall) && (
+                      <p className="text-[11px] font-bold text-red-700 mt-1 inline-flex items-center gap-1">
+                        <Radio className="w-3 h-3" />
+                        <span>
+                          Live Plus activo hasta {formatShortDate(stall.livePlanActiveUntil)}
+                          {stall.isLiveNow ? ' · EN VIVO AHORA' : ''}
+                        </span>
+                      </p>
+                    )}
+
+                    {contact && (
+                      <p className="text-xs font-semibold text-[#124E3F] mt-1">
+                        Encargado: {contact.managerName} · Tel: {contact.phone}{' '}
+                        · Dir: {contact.address}
+                      </p>
+                    )}
+                  </div>
+
+                  {stall.occupancyStatus !== 'available' && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {stall.ownerId === user.uid && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTenant(stall.id)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#124E3F] text-[#FCD34D] text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
+                        >
+                          Probar ajustes
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleLoadContact(stall.id)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#124E3F]/15 text-xs font-semibold text-[#111815] hover:bg-[#E6F2EC] transition cursor-pointer"
+                      >
+                        Ver contacto
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminUpdateStallSubscription({
+                            stallId: stall.id,
+                            subscriptionStatus: 'active',
+                            daysOffsetFromNow: 30,
+                          })
+                        }
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 hover:bg-emerald-800 transition cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Renovar +30d</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminUpdateStallSubscription({
+                            stallId: stall.id,
+                            subscriptionStatus: 'active',
+                            daysOffsetFromNow: -4,
+                          })
+                        }
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold flex items-center gap-1 hover:bg-amber-700 transition cursor-pointer"
+                        title="Poner fecha de pago hace 4 días para probar suspensión automática"
+                      >
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>Simular &gt;3d atraso</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminUpdateStallSubscription({
+                            stallId: stall.id,
+                            subscriptionStatus: 'suspended',
+                          })
+                        }
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition cursor-pointer"
+                      >
+                        Suspender
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyId === `live-${stall.id}`}
+                        onClick={() =>
+                          void handleGrantLivePlan(
+                            stall,
+                            hasActiveLivePlan(stall) ? null : 30
+                          )
+                        }
+                        className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
+                          hasActiveLivePlan(stall)
+                            ? 'border border-red-200 bg-red-50 text-red-800 hover:bg-red-100'
+                            : 'bg-red-600 text-white hover:bg-red-700'
+                        }`}
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                        <span>
+                          {hasActiveLivePlan(stall) ? 'Revocar Live' : '+30d Live'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void adminUpdateStallSubscription({
+                            stallId: stall.id,
+                            subscriptionStatus: 'none',
+                            releaseToAvailable: true,
+                          })
+                        }
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 transition cursor-pointer"
+                      >
+                        Liberar casilla
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+};

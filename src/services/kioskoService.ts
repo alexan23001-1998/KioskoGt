@@ -1,0 +1,3409 @@
+import {
+  Timestamp,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import { assertAllowedCommercialContent } from '../utils/moderation';
+import {
+  ADMIN_EMAIL,
+  BUSINESS_PLANS,
+  MICRO_BUSINESS_BILLING_OPTIONS,
+  ZIGI_ACCOUNT_INFO,
+  generateUniqueQrToken,
+  type CashClosing,
+  type ClosingPeriodType,
+  type ExpenseCategory,
+  type InventoryReviewFrequency,
+  type MicroBillingOption,
+  type Order,
+  type OrderChatMessage,
+  type OrderChatSenderRole,
+  type OrderFulfillmentType,
+  type OrderItem,
+  type OrderPaymentProofStatus,
+  type OrderStatus,
+  type Product,
+  type ReceiptVerificationResult,
+  type RentableBusinessType,
+  type RentalEvaluation,
+  type StaffRole,
+  type Stall,
+  type StallAuditLog,
+  type StallExpense,
+  type StallPrivateContact,
+  type StallPromotion,
+  type StallReview,
+  type StallSecurityConfig,
+  type StallStaffMember,
+  type SubscriptionStatus,
+  type SupportTicket,
+  type PromotionKind,
+  type DiscountType,
+  type LivePlanOption,
+  type LivePlanRequest,
+  type LivePlatform,
+  type LiveReport,
+  type UserProfile,
+  type ZigiPayment,
+} from '../types/kiosko';
+
+export async function ensureUserProfile(
+  user: User
+): Promise<{ profile: UserProfile; isAdmin: boolean }> {
+  const userRef = doc(db, 'users', user.uid);
+  let profile: UserProfile;
+
+  try {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) {
+      const payload = {
+        uid: user.uid,
+        displayName: user.displayName?.trim() || 'Usuario KioskoGT',
+        email: user.email || '',
+        photoURL: user.photoURL || '',
+        phone: '',
+        role: 'user' as const,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(userRef, payload);
+      profile = {
+        uid: payload.uid,
+        displayName: payload.displayName,
+        email: payload.email,
+        photoURL: payload.photoURL,
+        phone: payload.phone,
+        role: 'user',
+      };
+    } else {
+      profile = snap.data() as UserProfile;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+  }
+
+  let isAdmin =
+    Boolean(user.emailVerified) &&
+    user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+  if (!isAdmin) {
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+      isAdmin = adminSnap.exists();
+    } catch {
+      isAdmin = false;
+    }
+  }
+
+  return { profile, isAdmin };
+}
+
+export async function updateUserPhone(uid: string, phone: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      phone: phone.trim().slice(0, 30),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export function subscribeStalls(
+  onUpdate: (stalls: Stall[]) => void
+): Unsubscribe {
+  const path = 'stalls';
+  const q = query(
+    collection(db, path),
+    where('isPublicListing', '==', true),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Stall, 'id'>),
+      }));
+      items.sort((a, b) => a.stallNumber - b.stallNumber);
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeStallProducts(
+  stallId: string,
+  onUpdate: (products: Product[]) => void
+): Unsubscribe {
+  const path = `stalls/${stallId}/products`;
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Product, 'id'>),
+      }));
+      items.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeCustomerOrders(
+  customerId: string,
+  onUpdate: (orders: Order[]) => void
+): Unsubscribe {
+  const path = 'orders';
+  const q = query(
+    collection(db, path),
+    where('customerId', '==', customerId),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Order, 'id'>),
+      }));
+      items.sort(
+        (a, b) =>
+          (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeOwnerOrders(
+  ownerId: string,
+  onUpdate: (orders: Order[]) => void
+): Unsubscribe {
+  const path = 'orders';
+  const q = query(
+    collection(db, path),
+    where('stallOwnerId', '==', ownerId),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Order, 'id'>),
+      }));
+      items.sort(
+        (a, b) =>
+          (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeUserPayments(
+  payerId: string,
+  onUpdate: (payments: ZigiPayment[]) => void
+): Unsubscribe {
+  const path = 'payments';
+  const q = query(
+    collection(db, path),
+    where('payerId', '==', payerId),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<ZigiPayment, 'id'>),
+      }));
+      items.sort(
+        (a, b) =>
+          (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeAllPaymentsAdmin(
+  onUpdate: (payments: ZigiPayment[]) => void
+): Unsubscribe {
+  const path = 'payments';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<ZigiPayment, 'id'>),
+      }));
+      items.sort(
+        (a, b) =>
+          (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function getStallPrivateContact(
+  stallId: string
+): Promise<StallPrivateContact | null> {
+  const path = `stalls/${stallId}/private/contact`;
+  try {
+    const snap = await getDoc(doc(db, 'stalls', stallId, 'private', 'contact'));
+    return snap.exists() ? (snap.data() as StallPrivateContact) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function evaluateCustomBusinessRental(params: {
+  businessName: string;
+  customCategory: string;
+  address: string;
+  businessDetails?: string;
+}): Promise<RentalEvaluation> {
+  const response = await fetch('/api/evaluate-rental', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await response.json()) as Partial<RentalEvaluation> & {
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(
+      data.error || 'No se pudo evaluar la tarifa con inteligencia artificial.'
+    );
+  }
+  return data as RentalEvaluation;
+}
+
+export async function computeFileSha256(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function normalizeReceiptRefKey(reference: string): string {
+  const cleaned = reference
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 60);
+  return cleaned.length >= 2 ? `ref_${cleaned}` : '';
+}
+
+async function assertNoDuplicateReceiptKeys(keys: string[]): Promise<void> {
+  const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
+  for (const key of uniqueKeys) {
+    try {
+      const snap = await getDoc(doc(db, 'usedReceipts', key));
+      if (snap.exists()) {
+        throw new Error(
+          key.startsWith('img_')
+            ? 'Esta captura de comprobante ya fue utilizada anteriormente. Sube un comprobante nuevo y único.'
+            : 'Este número de referencia Zigi ya fue registrado en otro pago. No se permiten comprobantes repetidos.'
+        );
+      }
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message.includes('ya fue utilizada') ||
+          error.message.includes('ya fue registrado'))
+      ) {
+        throw error;
+      }
+      handleFirestoreError(error, OperationType.GET, `usedReceipts/${key}`);
+    }
+  }
+}
+
+export async function verifyZigiPaymentWithAI(params: {
+  receiptDataUrl: string;
+  expectedAmount: number;
+  enteredReference: string;
+  stallNumber: number;
+  paymentKind: 'initial_rental' | 'monthly_renewal';
+}): Promise<ReceiptVerificationResult> {
+  const response = await fetch('/api/verify-zigi-payment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await response.json()) as Partial<ReceiptVerificationResult> & {
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(
+      data.error || 'No se pudo verificar el comprobante Zigi en el servidor.'
+    );
+  }
+  return {
+    isValid: Boolean(data.isValid),
+    reason: String(data.reason || ''),
+    detectedAmount: Number(data.detectedAmount) || 0,
+    detectedRecipient: String(data.detectedRecipient || ''),
+    detectedReference: String(data.detectedReference || ''),
+  };
+}
+
+export async function submitRentalRequest(params: {
+  stall: Stall;
+  user: User;
+  businessName: string;
+  managerName: string;
+  phone: string;
+  address: string;
+  businessType: RentableBusinessType;
+  customCategory: string;
+  evaluatedMonthlyFee?: number;
+  microBillingOption?: MicroBillingOption;
+  zigiReference: string;
+  receiptUrl: string;
+  receiptAnalysisUrl: string;
+  receiptHash: string;
+}): Promise<ReceiptVerificationResult> {
+  const {
+    stall,
+    user,
+    businessName,
+    managerName,
+    phone,
+    address,
+    businessType,
+    customCategory,
+    evaluatedMonthlyFee,
+    microBillingOption,
+    zigiReference,
+    receiptUrl,
+    receiptAnalysisUrl,
+    receiptHash,
+  } = params;
+
+  assertAllowedCommercialContent([businessName, customCategory]);
+
+  if (!receiptUrl || receiptUrl.length < 50 || !receiptAnalysisUrl) {
+    throw new Error(
+      'Debes adjuntar la captura de pantalla de tu comprobante Zigi para liberar la casilla.'
+    );
+  }
+  if (!/^[a-f0-9]{64}$/.test(receiptHash)) {
+    throw new Error(
+      'No se pudo generar la huella de verificación del comprobante. Vuelve a seleccionarlo.'
+    );
+  }
+
+  const enteredRefKey = normalizeReceiptRefKey(zigiReference);
+  if (!enteredRefKey) {
+    throw new Error('Ingresa un número de referencia o boleta Zigi válido.');
+  }
+
+  const imgKey = `img_${receiptHash}`;
+
+  // 1. Pre-check duplicate image hash or reference before AI call
+  await assertNoDuplicateReceiptKeys([imgKey, enteredRefKey]);
+
+  const monthlyFee =
+    businessType === 'otro' &&
+    typeof evaluatedMonthlyFee === 'number' &&
+    evaluatedMonthlyFee >= 150 &&
+    evaluatedMonthlyFee <= 1400
+      ? Math.round(evaluatedMonthlyFee)
+      : BUSINESS_PLANS[businessType].monthlyFee;
+
+  const microOption =
+    businessType === 'ambulante'
+      ? MICRO_BUSINESS_BILLING_OPTIONS[microBillingOption || 'impulso']
+      : null;
+  const paymentAmount = microOption ? microOption.amount : monthlyFee;
+  const durationDays = microOption ? microOption.durationDays : 30;
+
+  // 2. Verify receipt authenticity, amount, recipient & reference via Gemini Vision
+  const verification = await verifyZigiPaymentWithAI({
+    receiptDataUrl: receiptAnalysisUrl,
+    expectedAmount: paymentAmount,
+    enteredReference: zigiReference.trim(),
+    stallNumber: stall.stallNumber,
+    paymentKind: 'initial_rental',
+  });
+
+  if (!verification.isValid) {
+    throw new Error(
+      verification.reason ||
+        'El pago Zigi no es válido. La casilla permanecerá bloqueada hasta que el pago se realice correctamente.'
+    );
+  }
+
+  // 3. Also guard detected reference printed on the image against duplicates
+  const detectedRefKey = normalizeReceiptRefKey(verification.detectedReference);
+  const lockKeys = [imgKey, enteredRefKey];
+  if (
+    detectedRefKey &&
+    detectedRefKey !== enteredRefKey &&
+    detectedRefKey.length >= 8
+  ) {
+    lockKeys.push(detectedRefKey);
+    await assertNoDuplicateReceiptKeys([detectedRefKey]);
+  }
+
+  const cleanBizName = businessName.trim().slice(0, 100);
+  const cleanCustom =
+    businessType === 'otro'
+      ? customCategory.trim().slice(0, 60) || 'Varios'
+      : '';
+  const paymentRef = doc(collection(db, 'payments'));
+  const nextDue = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000);
+
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, 'stalls', stall.id), {
+    occupancyStatus: 'occupied',
+    subscriptionStatus: 'active',
+    ownerId: user.uid,
+    businessName: cleanBizName,
+    businessType,
+    customCategory: cleanCustom,
+    monthlyFee,
+    publicZone: address.trim().slice(0, 100),
+    storeQrUrl: '',
+    storeQrCaption: '',
+    qrToken: generateUniqueQrToken(stall.stallNumber),
+    isOpen: true,
+    lastPaymentId: paymentRef.id,
+    activatedAt: serverTimestamp(),
+    nextPaymentDueAt: Timestamp.fromDate(nextDue),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'stalls', stall.id, 'private', 'contact'), {
+    stallId: stall.id,
+    ownerId: user.uid,
+    managerName: managerName.trim().slice(0, 100),
+    phone: phone.trim().slice(0, 30),
+    address: address.trim().slice(0, 240),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(paymentRef, {
+    stallId: stall.id,
+    stallNumber: stall.stallNumber,
+    businessName: cleanBizName,
+    payerId: user.uid,
+    payerEmail: user.email || '',
+    businessType,
+    amount: paymentAmount,
+    paymentKind: 'initial_rental',
+    zigiReference: zigiReference.trim().slice(0, 80),
+    receiptUrl: receiptUrl.slice(0, 65000),
+    receiptHash,
+    status: 'approved',
+    adminNote: (
+      verification.reason ||
+      (microOption
+        ? `${microOption.label} (${microOption.periodLabel}) verificado automáticamente`
+        : 'Pago Zigi verificado automáticamente y casilla liberada')
+    ).slice(0, 240),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  for (const key of Array.from(new Set(lockKeys))) {
+    batch.set(doc(db, 'usedReceipts', key), {
+      receiptKey: key,
+      kind: key.startsWith('img_') ? 'image_hash' : 'reference',
+      payerId: user.uid,
+      stallId: stall.id,
+      paymentId: paymentRef.id,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return verification;
+  } catch (error) {
+    await assertNoDuplicateReceiptKeys(lockKeys);
+    handleFirestoreError(error, OperationType.WRITE, `stalls/${stall.id}`);
+  }
+}
+
+export async function submitRenewalPayment(params: {
+  stall: Stall;
+  user: User;
+  microBillingOption?: MicroBillingOption;
+  zigiReference: string;
+  receiptUrl: string;
+  receiptAnalysisUrl: string;
+  receiptHash: string;
+}): Promise<ReceiptVerificationResult> {
+  const {
+    stall,
+    user,
+    microBillingOption,
+    zigiReference,
+    receiptUrl,
+    receiptAnalysisUrl,
+    receiptHash,
+  } = params;
+
+  if (!receiptUrl || receiptUrl.length < 50 || !receiptAnalysisUrl) {
+    throw new Error(
+      'Debes adjuntar la captura de pantalla de tu comprobante Zigi para renovar la casilla.'
+    );
+  }
+  if (!/^[a-f0-9]{64}$/.test(receiptHash)) {
+    throw new Error(
+      'No se pudo generar la huella de verificación del comprobante. Vuelve a seleccionarlo.'
+    );
+  }
+
+  const enteredRefKey = normalizeReceiptRefKey(zigiReference);
+  if (!enteredRefKey) {
+    throw new Error('Ingresa un número de referencia o boleta Zigi válido.');
+  }
+
+  const imgKey = `img_${receiptHash}`;
+  await assertNoDuplicateReceiptKeys([imgKey, enteredRefKey]);
+
+  const bizType: RentableBusinessType =
+    stall.businessType === 'none' ? 'tienda' : stall.businessType;
+  const microOption =
+    bizType === 'ambulante'
+      ? MICRO_BUSINESS_BILLING_OPTIONS[microBillingOption || 'mensual']
+      : null;
+  const amount = microOption
+    ? microOption.amount
+    : stall.monthlyFee > 0
+      ? stall.monthlyFee
+      : BUSINESS_PLANS[bizType].monthlyFee;
+  const durationDays = microOption ? microOption.durationDays : 30;
+
+  const verification = await verifyZigiPaymentWithAI({
+    receiptDataUrl: receiptAnalysisUrl,
+    expectedAmount: amount,
+    enteredReference: zigiReference.trim(),
+    stallNumber: stall.stallNumber,
+    paymentKind: 'monthly_renewal',
+  });
+
+  if (!verification.isValid) {
+    throw new Error(
+      verification.reason ||
+        'El pago Zigi de renovación no es válido. Verifica el monto exacto y el comprobante.'
+    );
+  }
+
+  const detectedRefKey = normalizeReceiptRefKey(verification.detectedReference);
+  const lockKeys = [imgKey, enteredRefKey];
+  if (
+    detectedRefKey &&
+    detectedRefKey !== enteredRefKey &&
+    detectedRefKey.length >= 8
+  ) {
+    lockKeys.push(detectedRefKey);
+    await assertNoDuplicateReceiptKeys([detectedRefKey]);
+  }
+
+  const paymentRef = doc(collection(db, 'payments'));
+  const baseDate =
+    stall.nextPaymentDueAt && stall.nextPaymentDueAt.toMillis() > Date.now()
+      ? stall.nextPaymentDueAt.toDate()
+      : new Date();
+  const nextDue = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000);
+
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, 'stalls', stall.id), {
+    subscriptionStatus: 'active',
+    isOpen: true,
+    lastPaymentId: paymentRef.id,
+    nextPaymentDueAt: Timestamp.fromDate(nextDue),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(paymentRef, {
+    stallId: stall.id,
+    stallNumber: stall.stallNumber,
+    businessName: stall.businessName || `Casilla #${stall.stallNumber}`,
+    payerId: user.uid,
+    payerEmail: user.email || '',
+    businessType: bizType,
+    amount,
+    paymentKind: 'monthly_renewal',
+    zigiReference: zigiReference.trim().slice(0, 80),
+    receiptUrl: receiptUrl.slice(0, 65000),
+    receiptHash,
+    status: 'approved',
+    adminNote: (
+      verification.reason ||
+      (microOption
+        ? `Renovación ${microOption.label} verificada (+${durationDays}d)`
+        : 'Renovación Zigi verificada automáticamente (+30d)')
+    ).slice(0, 240),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  for (const key of Array.from(new Set(lockKeys))) {
+    batch.set(doc(db, 'usedReceipts', key), {
+      receiptKey: key,
+      kind: key.startsWith('img_') ? 'image_hash' : 'reference',
+      payerId: user.uid,
+      stallId: stall.id,
+      paymentId: paymentRef.id,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return verification;
+  } catch (error) {
+    await assertNoDuplicateReceiptKeys(lockKeys);
+    handleFirestoreError(error, OperationType.WRITE, `payments/${paymentRef.id}`);
+  }
+}
+
+export async function updateStallSettings(
+  stallId: string,
+  patch: Partial<
+    Pick<
+      Stall,
+      | 'businessName'
+      | 'customCategory'
+      | 'logoUrl'
+      | 'isOpen'
+      | 'scheduleText'
+      | 'deliveryType'
+      | 'deliveryFee'
+      | 'deliveryWorkersCount'
+      | 'allowPickup'
+      | 'minOrderAmount'
+      | 'coverageZones'
+      | 'estimatedDeliveryText'
+      | 'paymentMethods'
+      | 'paymentQrs'
+      | 'bankAccounts'
+      | 'themeColor'
+      | 'accentColor'
+      | 'textColor'
+      | 'publicZone'
+      | 'storeQrUrl'
+      | 'storeQrCaption'
+      | 'qrToken'
+      | 'inventoryReviewFrequency'
+      | 'hasActivePromotions'
+      | 'searchKeywords'
+    >
+  >
+): Promise<void> {
+  const cleanPatch: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  assertAllowedCommercialContent([
+    patch.businessName,
+    patch.customCategory,
+    patch.searchKeywords,
+    patch.storeQrCaption,
+  ]);
+
+  if (patch.businessName !== undefined)
+    cleanPatch.businessName = patch.businessName.trim().slice(0, 100);
+  if (patch.customCategory !== undefined)
+    cleanPatch.customCategory = patch.customCategory.trim().slice(0, 60);
+  if (patch.logoUrl !== undefined)
+    cleanPatch.logoUrl = patch.logoUrl.slice(0, 65000);
+  if (patch.isOpen !== undefined) cleanPatch.isOpen = patch.isOpen;
+  if (patch.scheduleText !== undefined)
+    cleanPatch.scheduleText = patch.scheduleText.trim().slice(0, 120);
+  if (patch.deliveryType !== undefined)
+    cleanPatch.deliveryType = patch.deliveryType;
+  if (patch.deliveryFee !== undefined)
+    cleanPatch.deliveryFee = Math.max(0, Math.min(1000, Number(patch.deliveryFee) || 0));
+  if (patch.deliveryWorkersCount !== undefined)
+    cleanPatch.deliveryWorkersCount = Math.max(
+      0,
+      Math.min(200, Math.round(Number(patch.deliveryWorkersCount) || 0))
+    );
+  if (patch.allowPickup !== undefined)
+    cleanPatch.allowPickup = Boolean(patch.allowPickup);
+  if (patch.minOrderAmount !== undefined)
+    cleanPatch.minOrderAmount = Math.max(
+      0,
+      Math.min(100000, Number((Number(patch.minOrderAmount) || 0).toFixed(2)))
+    );
+  if (patch.coverageZones !== undefined)
+    cleanPatch.coverageZones = patch.coverageZones.trim().slice(0, 200);
+  if (patch.estimatedDeliveryText !== undefined)
+    cleanPatch.estimatedDeliveryText = patch.estimatedDeliveryText.trim().slice(0, 60);
+  if (patch.paymentMethods !== undefined) {
+    cleanPatch.paymentMethods = Array.from(
+      new Set(
+        patch.paymentMethods
+          .map((m) => m.trim().slice(0, 50))
+          .filter((m) => m.length > 0)
+      )
+    ).slice(0, 10);
+  }
+  if (patch.paymentQrs !== undefined) {
+    cleanPatch.paymentQrs = patch.paymentQrs
+      .filter((qr) => qr.provider.trim().length > 0 && qr.imageUrl.length > 0)
+      .slice(0, 4)
+      .map((qr, idx) => ({
+        id: (qr.id || `qr-${idx + 1}`).slice(0, 60),
+        provider: qr.provider.trim().slice(0, 40),
+        alias: (qr.alias || '').trim().slice(0, 80),
+        imageUrl: qr.imageUrl.slice(0, 65000),
+        instructions: (qr.instructions || '').trim().slice(0, 160),
+      }));
+  }
+  if (patch.bankAccounts !== undefined) {
+    cleanPatch.bankAccounts = patch.bankAccounts
+      .filter(
+        (acc) =>
+          acc.bankName.trim().length > 0 &&
+          acc.accountNumber.trim().length > 0 &&
+          acc.accountHolder.trim().length > 0
+      )
+      .slice(0, 4)
+      .map((acc, idx) => ({
+        id: (acc.id || `bank-${idx + 1}`).slice(0, 60),
+        bankName: acc.bankName.trim().slice(0, 60),
+        accountType: (acc.accountType || 'Monetaria').trim().slice(0, 30),
+        accountNumber: acc.accountNumber.trim().slice(0, 50),
+        accountHolder: acc.accountHolder.trim().slice(0, 100),
+        notes: (acc.notes || '').trim().slice(0, 160),
+      }));
+  }
+  if (patch.themeColor !== undefined)
+    cleanPatch.themeColor = patch.themeColor.slice(0, 20);
+  if (patch.accentColor !== undefined)
+    cleanPatch.accentColor = patch.accentColor.slice(0, 20);
+  if (patch.textColor !== undefined)
+    cleanPatch.textColor = patch.textColor.slice(0, 20);
+  if (patch.publicZone !== undefined)
+    cleanPatch.publicZone = patch.publicZone.trim().slice(0, 100);
+  if (patch.storeQrUrl !== undefined)
+    cleanPatch.storeQrUrl = patch.storeQrUrl.slice(0, 65000);
+  if (patch.storeQrCaption !== undefined)
+    cleanPatch.storeQrCaption = patch.storeQrCaption.trim().slice(0, 120);
+  if (patch.qrToken !== undefined) {
+    cleanPatch.qrToken = patch.qrToken
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 60);
+  }
+  if (patch.inventoryReviewFrequency !== undefined) {
+    cleanPatch.inventoryReviewFrequency = patch.inventoryReviewFrequency;
+    if (patch.inventoryReviewFrequency === 'none') {
+      cleanPatch.nextInventoryReviewDueAt = null;
+    } else {
+      const days = patch.inventoryReviewFrequency === 'biweekly' ? 15 : 30;
+      cleanPatch.nextInventoryReviewDueAt = Timestamp.fromDate(
+        new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+      );
+    }
+  }
+  if (patch.hasActivePromotions !== undefined)
+    cleanPatch.hasActivePromotions = Boolean(patch.hasActivePromotions);
+  if (patch.searchKeywords !== undefined)
+    cleanPatch.searchKeywords = patch.searchKeywords.trim().slice(0, 400);
+
+  try {
+    await updateDoc(doc(db, 'stalls', stallId), cleanPatch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+  }
+}
+
+export async function syncStallSuspension(stallId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'stalls', stallId), {
+      subscriptionStatus: 'suspended',
+      isOpen: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+  }
+}
+
+export async function upsertProduct(params: {
+  stallId: string;
+  ownerId: string;
+  productId?: string;
+  name: string;
+  presentation: string;
+  category?: string;
+  variantsText?: string;
+  price: number;
+  costPrice?: number;
+  stock?: number;
+  minStock?: number;
+  imageUrl: string;
+  available: boolean;
+}): Promise<void> {
+  const {
+    stallId,
+    ownerId,
+    productId,
+    name,
+    presentation,
+    category = '',
+    variantsText = '',
+    price,
+    costPrice = 0,
+    stock = 0,
+    minStock = 3,
+    imageUrl,
+    available,
+  } = params;
+
+  const cleanName = name.trim().slice(0, 100);
+  const cleanPres = presentation.trim().slice(0, 80);
+  const cleanCat = category.trim().slice(0, 60);
+  const cleanVar = variantsText.trim().slice(0, 160);
+  assertAllowedCommercialContent([cleanName, cleanPres, cleanCat, cleanVar]);
+  const cleanPrice = Math.max(0.01, Math.min(100000, Number(price) || 1));
+  const cleanCost = Math.max(0, Math.min(100000, Number(costPrice) || 0));
+  const cleanStock = Math.max(0, Math.min(1000000, Math.round(Number(stock) || 0)));
+  const cleanMinStock = Math.max(0, Math.min(100000, Math.round(Number(minStock) || 0)));
+  const cleanImg = imageUrl.slice(0, 65000);
+
+  if (productId) {
+    const ref = doc(db, 'stalls', stallId, 'products', productId);
+    try {
+      await updateDoc(ref, {
+        name: cleanName,
+        presentation: cleanPres,
+        category: cleanCat,
+        variantsText: cleanVar,
+        price: cleanPrice,
+        costPrice: cleanCost,
+        stock: cleanStock,
+        minStock: cleanMinStock,
+        imageUrl: cleanImg,
+        available,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `stalls/${stallId}/products/${productId}`
+      );
+    }
+  } else {
+    const ref = doc(collection(db, 'stalls', stallId, 'products'));
+    try {
+      await setDoc(ref, {
+        stallId,
+        ownerId,
+        name: cleanName,
+        presentation: cleanPres,
+        category: cleanCat,
+        variantsText: cleanVar,
+        price: cleanPrice,
+        costPrice: cleanCost,
+        stock: cleanStock,
+        minStock: cleanMinStock,
+        imageUrl: cleanImg,
+        available,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.CREATE,
+        `stalls/${stallId}/products`
+      );
+    }
+  }
+}
+
+export async function quickUpdateProductStock(
+  stallId: string,
+  productId: string,
+  nextStock: number
+): Promise<void> {
+  const safeStock = Math.max(0, Math.min(1000000, Math.round(nextStock)));
+  try {
+    await updateDoc(doc(db, 'stalls', stallId, 'products', productId), {
+      stock: safeStock,
+      available: safeStock > 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `stalls/${stallId}/products/${productId}`
+    );
+  }
+}
+
+export async function completeInventoryReviewBatch(params: {
+  stallId: string;
+  frequency: InventoryReviewFrequency;
+  updates: Array<{ productId: string; stock: number }>;
+}): Promise<void> {
+  const { stallId, frequency, updates } = params;
+  const batch = writeBatch(db);
+
+  for (const item of updates) {
+    const safeStock = Math.max(0, Math.min(1000000, Math.round(item.stock)));
+    batch.update(doc(db, 'stalls', stallId, 'products', item.productId), {
+      stock: safeStock,
+      available: safeStock > 0,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const effectiveFreq: InventoryReviewFrequency =
+    frequency === 'none' ? 'biweekly' : frequency;
+  const days = effectiveFreq === 'biweekly' ? 15 : 30;
+  const nextDue = Timestamp.fromDate(
+    new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+  );
+
+  batch.update(doc(db, 'stalls', stallId), {
+    inventoryReviewFrequency: effectiveFreq,
+    lastInventoryReviewAt: serverTimestamp(),
+    nextInventoryReviewDueAt: nextDue,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stalls/${stallId}`);
+  }
+}
+
+export async function deleteProduct(
+  stallId: string,
+  productId: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'stalls', stallId, 'products', productId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `stalls/${stallId}/products/${productId}`
+    );
+  }
+}
+
+// --- Per-Stall Owner Security PIN & Staff Roles ---
+
+export async function getStallSecurityConfig(
+  stallId: string
+): Promise<StallSecurityConfig | null> {
+  const path = `stalls/${stallId}/private/security`;
+  try {
+    const snap = await getDoc(doc(db, 'stalls', stallId, 'private', 'security'));
+    return snap.exists() ? (snap.data() as StallSecurityConfig) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveOwnerSecurityPin(params: {
+  stallId: string;
+  ownerId: string;
+  ownerPinHash: string;
+  alreadyExists: boolean;
+}): Promise<void> {
+  const { stallId, ownerId, ownerPinHash, alreadyExists } = params;
+  const ref = doc(db, 'stalls', stallId, 'private', 'security');
+  try {
+    if (alreadyExists) {
+      await updateDoc(ref, {
+        ownerPinHash,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        stallId,
+        ownerId,
+        ownerPinHash,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      alreadyExists ? OperationType.UPDATE : OperationType.CREATE,
+      `stalls/${stallId}/private/security`
+    );
+  }
+}
+
+export function subscribeStallStaff(
+  stallId: string,
+  onUpdate: (staff: StallStaffMember[]) => void
+): Unsubscribe {
+  const path = `stalls/${stallId}/staff`;
+  const q = query(collection(db, path), limit(60));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<StallStaffMember, 'id'>),
+      }));
+      items.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function upsertStaffMember(params: {
+  stallId: string;
+  ownerId: string;
+  staffId?: string;
+  name: string;
+  role: StaffRole;
+  pinHash: string;
+  active: boolean;
+}): Promise<void> {
+  const { stallId, ownerId, staffId, name, role, pinHash, active } = params;
+  const cleanName = name.trim().slice(0, 100);
+  if (staffId) {
+    const ref = doc(db, 'stalls', stallId, 'staff', staffId);
+    try {
+      await updateDoc(ref, {
+        name: cleanName,
+        role,
+        pinHash,
+        active,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `stalls/${stallId}/staff/${staffId}`
+      );
+    }
+  } else {
+    const ref = doc(collection(db, 'stalls', stallId, 'staff'));
+    try {
+      await setDoc(ref, {
+        stallId,
+        ownerId,
+        name: cleanName,
+        role,
+        pinHash,
+        active,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.CREATE,
+        `stalls/${stallId}/staff`
+      );
+    }
+  }
+}
+
+export async function deleteStaffMember(
+  stallId: string,
+  staffId: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'stalls', stallId, 'staff', staffId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `stalls/${stallId}/staff/${staffId}`
+    );
+  }
+}
+
+// --- Cash Closings (Daily, Biweekly, Monthly) & Expenses ---
+
+export function subscribeCashClosings(
+  stallId: string,
+  onUpdate: (closings: CashClosing[]) => void
+): Unsubscribe {
+  const path = `stalls/${stallId}/cashClosings`;
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<CashClosing, 'id'>),
+      }));
+      items.sort(
+        (a, b) =>
+          (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createCashClosing(params: {
+  stallId: string;
+  ownerId: string;
+  periodType: ClosingPeriodType;
+  periodLabel: string;
+  openingCash: number;
+  appSales: number;
+  walkInSales: number;
+  expensesTotal: number;
+  countedCash: number;
+  ordersCount: number;
+  closedByName: string;
+  closedByRole: string;
+  notes: string;
+}): Promise<void> {
+  const {
+    stallId,
+    ownerId,
+    periodType,
+    periodLabel,
+    openingCash,
+    appSales,
+    walkInSales,
+    expensesTotal,
+    countedCash,
+    ordersCount,
+    closedByName,
+    closedByRole,
+    notes,
+  } = params;
+
+  const cleanOpening = Math.max(0, Number(openingCash) || 0);
+  const cleanApp = Math.max(0, Number(appSales) || 0);
+  const cleanWalkIn = Math.max(0, Number(walkInSales) || 0);
+  const cleanExpenses = Math.max(0, Number(expensesTotal) || 0);
+  const cleanCounted = Math.max(0, Number(countedCash) || 0);
+
+  const totalSales = Number((cleanApp + cleanWalkIn).toFixed(2));
+  const expectedCash = Number((cleanOpening + totalSales - cleanExpenses).toFixed(2));
+  const difference = Number((cleanCounted - expectedCash).toFixed(2));
+  const netBalance = Number((totalSales - cleanExpenses).toFixed(2));
+
+  const ref = doc(collection(db, 'stalls', stallId, 'cashClosings'));
+  try {
+    await setDoc(ref, {
+      stallId,
+      ownerId,
+      periodType,
+      periodLabel: periodLabel.trim().slice(0, 100),
+      openingCash: cleanOpening,
+      appSales: cleanApp,
+      walkInSales: cleanWalkIn,
+      totalSales,
+      expensesTotal: cleanExpenses,
+      expectedCash,
+      countedCash: cleanCounted,
+      difference,
+      netBalance,
+      ordersCount: Math.max(0, Math.round(ordersCount)),
+      closedByName: closedByName.trim().slice(0, 100) || 'Dueño',
+      closedByRole: closedByRole.trim().slice(0, 40) || 'dueño',
+      notes: notes.trim().slice(0, 300),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `stalls/${stallId}/cashClosings`
+    );
+  }
+}
+
+export async function deleteCashClosing(
+  stallId: string,
+  closingId: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'stalls', stallId, 'cashClosings', closingId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `stalls/${stallId}/cashClosings/${closingId}`
+    );
+  }
+}
+
+export function subscribeStallExpenses(
+  stallId: string,
+  onUpdate: (expenses: StallExpense[]) => void
+): Unsubscribe {
+  const path = `stalls/${stallId}/expenses`;
+  const q = query(collection(db, path), limit(150));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<StallExpense, 'id'>),
+      }));
+      items.sort(
+        (a, b) =>
+          (b.expenseDate?.toMillis() || 0) - (a.expenseDate?.toMillis() || 0)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createStallExpense(params: {
+  stallId: string;
+  ownerId: string;
+  concept: string;
+  category: ExpenseCategory;
+  amount: number;
+  expenseDate?: Date;
+}): Promise<void> {
+  const { stallId, ownerId, concept, category, amount, expenseDate } = params;
+  const cleanAmount = Math.max(0.01, Math.min(1000000, Number(amount) || 1));
+  const ref = doc(collection(db, 'stalls', stallId, 'expenses'));
+  try {
+    await setDoc(ref, {
+      stallId,
+      ownerId,
+      concept: concept.trim().slice(0, 120),
+      category,
+      amount: Number(cleanAmount.toFixed(2)),
+      expenseDate: Timestamp.fromDate(expenseDate || new Date()),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `stalls/${stallId}/expenses`
+    );
+  }
+}
+
+export async function deleteStallExpense(
+  stallId: string,
+  expenseId: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'stalls', stallId, 'expenses', expenseId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `stalls/${stallId}/expenses/${expenseId}`
+    );
+  }
+}
+
+export async function createOrder(params: {
+  stall: Stall;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryAddress: string;
+  paymentMethod: string;
+  notes: string;
+  items: OrderItem[];
+  fulfillmentType?: OrderFulfillmentType;
+  paymentReceiptUrl?: string;
+  paymentReference?: string;
+  customerLat?: number;
+  customerLng?: number;
+  couponCode?: string;
+  discountAmount?: number;
+  promotionTitle?: string;
+}): Promise<string> {
+  const {
+    stall,
+    customerId,
+    customerName,
+    customerPhone,
+    deliveryAddress,
+    paymentMethod,
+    notes,
+    items,
+    fulfillmentType = 'delivery',
+    paymentReceiptUrl = '',
+    paymentReference = '',
+    customerLat,
+    customerLng,
+    couponCode = '',
+    discountAmount = 0,
+    promotionTitle = '',
+  } = params;
+
+  const cleanItems: OrderItem[] = items.slice(0, 30).map((item) => {
+    const base: OrderItem = {
+      productId: item.productId.slice(0, 128),
+      name: item.name.trim().slice(0, 100),
+      presentation: item.presentation.trim().slice(0, 80),
+      price: Number(item.price),
+      quantity: Math.max(1, Math.min(500, Math.round(item.quantity))),
+    };
+    if (item.variant && item.variant.trim()) {
+      base.variant = item.variant.trim().slice(0, 60);
+    }
+    return base;
+  });
+
+  // Aggregate requested quantities per productId to verify stock across variants
+  const qtyByProduct = new Map<string, { qty: number; name: string }>();
+  for (const item of cleanItems) {
+    const prev = qtyByProduct.get(item.productId);
+    qtyByProduct.set(item.productId, {
+      qty: (prev?.qty || 0) + item.quantity,
+      name: item.name,
+    });
+  }
+
+  for (const [productId, req] of qtyByProduct.entries()) {
+    try {
+      const snap = await getDoc(doc(db, 'stalls', stall.id, 'products', productId));
+      if (!snap.exists()) continue;
+      const prod = snap.data() as Product;
+      if (!prod.available) {
+        throw new Error(`"${req.name}" ya no está disponible en este momento.`);
+      }
+      if (typeof prod.stock === 'number' && req.qty > prod.stock) {
+        throw new Error(
+          `Solo quedan ${prod.stock} unidad(es) disponibles de "${req.name}".`
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && (err.message.includes('disponible') || err.message.includes('Solo quedan'))) {
+        throw err;
+      }
+    }
+  }
+
+  const subtotal = cleanItems.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0
+  );
+  const minOrder = typeof stall.minOrderAmount === 'number' ? stall.minOrderAmount : 0;
+  if (fulfillmentType === 'delivery' && minOrder > 0 && subtotal + 0.001 < minOrder) {
+    throw new Error(
+      `El pedido mínimo para envío a domicilio es Q${minOrder.toFixed(2)}.`
+    );
+  }
+
+  const deliveryFee =
+    fulfillmentType === 'pickup'
+      ? 0
+      : stall.deliveryType === 'paid'
+        ? stall.deliveryFee
+        : 0;
+  const cleanCouponCode = couponCode.trim().toUpperCase().slice(0, 32);
+  const cleanPromoTitle = promotionTitle.trim().slice(0, 80);
+  const rawDiscount = Number.isFinite(discountAmount) ? Math.max(0, discountAmount) : 0;
+  const cleanDiscount = Math.min(subtotal, Number(rawDiscount.toFixed(2)));
+  const total = Math.max(0, subtotal - cleanDiscount) + deliveryFee;
+  const orderRef = doc(collection(db, 'orders'));
+
+  const cleanReceipt = paymentReceiptUrl.slice(0, 65000);
+  const cleanRef = paymentReference.trim().slice(0, 80);
+  const proofStatus: OrderPaymentProofStatus =
+    cleanReceipt.length > 0 || cleanRef.length > 0 ? 'pending' : 'none';
+
+  const hasValidCoords =
+    fulfillmentType === 'delivery' &&
+    typeof customerLat === 'number' &&
+    typeof customerLng === 'number' &&
+    Number.isFinite(customerLat) &&
+    Number.isFinite(customerLng) &&
+    customerLat >= -90 &&
+    customerLat <= 90 &&
+    customerLng >= -180 &&
+    customerLng <= 180;
+
+  try {
+    await setDoc(orderRef, {
+      stallId: stall.id,
+      stallName: stall.businessName.slice(0, 100),
+      stallOwnerId: stall.ownerId,
+      customerId,
+      customerName: customerName.trim().slice(0, 120),
+      customerPhone: customerPhone.trim().slice(0, 30),
+      deliveryAddress: deliveryAddress.trim().slice(0, 240),
+      paymentMethod: paymentMethod.slice(0, 60),
+      notes: notes.trim().slice(0, 300),
+      items: cleanItems,
+      subtotal: Number(subtotal.toFixed(2)),
+      deliveryFee: Number(deliveryFee.toFixed(2)),
+      total: Number(total.toFixed(2)),
+      ...(cleanCouponCode ? { couponCode: cleanCouponCode } : {}),
+      ...(cleanDiscount > 0 ? { discountAmount: cleanDiscount } : {}),
+      ...(cleanPromoTitle ? { promotionTitle: cleanPromoTitle } : {}),
+      status: 'nueva',
+      fulfillmentType,
+      ...(cleanReceipt ? { paymentReceiptUrl: cleanReceipt } : {}),
+      ...(cleanRef ? { paymentReference: cleanRef } : {}),
+      paymentProofStatus: proofStatus,
+      inventoryDeducted: false,
+      ...(hasValidCoords
+        ? {
+            customerLat: Number(customerLat.toFixed(6)),
+            customerLng: Number(customerLng.toFixed(6)),
+          }
+        : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return orderRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'orders');
+  }
+}
+
+export async function updateOrderStatus(
+  orderId: string,
+  status: OrderStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      status,
+      ...(status === 'entregada' ? { trackingActive: false } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
+  }
+}
+
+export async function updateOrderStatusWithInventory(
+  order: Order,
+  nextStatus: OrderStatus
+): Promise<{ deductedUnits: number }> {
+  const shouldDeduct =
+    !order.inventoryDeducted &&
+    (nextStatus === 'preparando' ||
+      nextStatus === 'en_camino' ||
+      nextStatus === 'entregada');
+
+  if (!shouldDeduct) {
+    await updateOrderStatus(order.id, nextStatus);
+    return { deductedUnits: 0 };
+  }
+
+  const qtyByProduct = new Map<string, number>();
+  for (const item of order.items) {
+    if (!item.productId) continue;
+    qtyByProduct.set(
+      item.productId,
+      (qtyByProduct.get(item.productId) || 0) + item.quantity
+    );
+  }
+
+  const batch = writeBatch(db);
+  let deductedUnits = 0;
+
+  for (const [productId, qtyToDeduct] of qtyByProduct.entries()) {
+    const prodRef = doc(db, 'stalls', order.stallId, 'products', productId);
+    try {
+      const snap = await getDoc(prodRef);
+      if (!snap.exists()) continue;
+      const prod = snap.data() as Product;
+      if (typeof prod.stock === 'number') {
+        const nextStock = Math.max(0, Math.round(prod.stock - qtyToDeduct));
+        const actualDiff = Math.max(0, prod.stock - nextStock);
+        deductedUnits += actualDiff;
+        batch.update(prodRef, {
+          stock: nextStock,
+          available: nextStock > 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.GET,
+        `stalls/${order.stallId}/products/${productId}`
+      );
+    }
+  }
+
+  batch.update(doc(db, 'orders', order.id), {
+    status: nextStatus,
+    inventoryDeducted: true,
+    ...(nextStatus === 'entregada' ? { trackingActive: false } : {}),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { deductedUnits };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `orders/${order.id}`);
+  }
+}
+
+export async function reviewOrderPaymentProof(params: {
+  orderId: string;
+  decision: 'approved' | 'rejected';
+  rejectionReason?: string;
+}): Promise<void> {
+  const { orderId, decision, rejectionReason = '' } = params;
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      paymentProofStatus: decision,
+      paymentRejectionReason:
+        decision === 'rejected'
+          ? (rejectionReason.trim() || 'Comprobante no legible o monto incorrecto.').slice(
+              0,
+              200
+            )
+          : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
+  }
+}
+
+export async function cancelOrderAsCustomer(
+  orderId: string,
+  reason: string
+): Promise<void> {
+  const cleanReason =
+    reason.trim().slice(0, 200) || 'Cancelado por el cliente.';
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      status: 'cancelada',
+      cancelReason: cleanReason,
+      cancelledByRole: 'cliente',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
+  }
+}
+
+export async function cancelOrderAsOwner(
+  order: Order,
+  reason: string
+): Promise<{ restoredUnits: number }> {
+  const cleanReason =
+    reason.trim().slice(0, 200) || 'Cancelado por el comercio.';
+  const batch = writeBatch(db);
+  let restoredUnits = 0;
+
+  if (order.inventoryDeducted) {
+    const qtyByProduct = new Map<string, number>();
+    for (const item of order.items) {
+      if (!item.productId) continue;
+      qtyByProduct.set(
+        item.productId,
+        (qtyByProduct.get(item.productId) || 0) + item.quantity
+      );
+    }
+
+    for (const [productId, qtyToRestore] of qtyByProduct.entries()) {
+      const prodRef = doc(db, 'stalls', order.stallId, 'products', productId);
+      try {
+        const snap = await getDoc(prodRef);
+        if (!snap.exists()) continue;
+        const prod = snap.data() as Product;
+        if (typeof prod.stock === 'number') {
+          const nextStock = Math.min(1000000, Math.round(prod.stock + qtyToRestore));
+          restoredUnits += Math.max(0, nextStock - prod.stock);
+          batch.update(prodRef, {
+            stock: nextStock,
+            available: nextStock > 0,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.GET,
+          `stalls/${order.stallId}/products/${productId}`
+        );
+      }
+    }
+  }
+
+  batch.update(doc(db, 'orders', order.id), {
+    status: 'cancelada',
+    cancelReason: cleanReason,
+    cancelledByRole: 'negocio',
+    inventoryDeducted: false,
+    trackingActive: false,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { restoredUnits };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `orders/${order.id}`);
+  }
+}
+
+export async function submitOrderReview(params: {
+  order: Order;
+  customerId: string;
+  customerName: string;
+  rating: number;
+  comment: string;
+}): Promise<{ ratingAvg: number; ratingCount: number }> {
+  const { order, customerId, customerName, rating, comment } = params;
+  const safeRating = Math.max(1, Math.min(5, Math.round(rating)));
+  const cleanComment = comment.trim().slice(0, 400);
+  const cleanName = customerName.trim().slice(0, 100) || 'Cliente';
+
+  const stallRef = doc(db, 'stalls', order.stallId);
+  const stallSnap = await getDoc(stallRef);
+  const stallData = stallSnap.exists() ? (stallSnap.data() as Stall) : null;
+  const prevCount =
+    stallData && typeof stallData.ratingCount === 'number'
+      ? Math.max(0, stallData.ratingCount)
+      : 0;
+  const prevAvg =
+    stallData && typeof stallData.ratingAvg === 'number'
+      ? Math.max(0, Math.min(5, stallData.ratingAvg))
+      : 0;
+  const nextCount = prevCount + 1;
+  const nextAvg = Number(
+    ((prevAvg * prevCount + safeRating) / nextCount).toFixed(2)
+  );
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'stalls', order.stallId, 'reviews', order.id), {
+    stallId: order.stallId,
+    orderId: order.id,
+    customerId,
+    customerName: cleanName,
+    rating: safeRating,
+    comment: cleanComment,
+    createdAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'orders', order.id), {
+    hasReview: true,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(stallRef, {
+    ratingAvg: nextAvg,
+    ratingCount: nextCount,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { ratingAvg: nextAvg, ratingCount: nextCount };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `stalls/${order.stallId}/reviews/${order.id}`
+    );
+  }
+}
+
+export async function fetchStallReviews(
+  stallId: string
+): Promise<StallReview[]> {
+  const path = `stalls/${stallId}/reviews`;
+  try {
+    const q = query(collection(db, path), limit(25));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<StallReview, 'id'>),
+    }));
+    items.sort(
+      (a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)
+    );
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function resubmitOrderPaymentProof(params: {
+  orderId: string;
+  paymentReceiptUrl: string;
+  paymentReference?: string;
+}): Promise<void> {
+  const { orderId, paymentReceiptUrl, paymentReference = '' } = params;
+  if (!paymentReceiptUrl.trim()) {
+    throw new Error('Adjunta la nueva captura de tu comprobante de pago.');
+  }
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      paymentReceiptUrl: paymentReceiptUrl.slice(0, 65000),
+      paymentReference: paymentReference.trim().slice(0, 80),
+      paymentProofStatus: 'pending',
+      paymentRejectionReason: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
+  }
+}
+
+export function subscribeOrder(
+  orderId: string,
+  onUpdate: (order: Order | null) => void
+): Unsubscribe {
+  const path = `orders/${orderId}`;
+  return onSnapshot(
+    doc(db, 'orders', orderId),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate({
+        id: snapshot.id,
+        ...(snapshot.data() as Omit<Order, 'id'>),
+      });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function updateOrderCustomerLocation(
+  orderId: string,
+  customerLat: number,
+  customerLng: number
+): Promise<void> {
+  if (
+    !Number.isFinite(customerLat) ||
+    !Number.isFinite(customerLng) ||
+    customerLat < -90 ||
+    customerLat > 90 ||
+    customerLng < -180 ||
+    customerLng > 180
+  ) {
+    throw new Error('Coordenadas de entrega inválidas.');
+  }
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      customerLat: Number(customerLat.toFixed(6)),
+      customerLng: Number(customerLng.toFixed(6)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
+  }
+}
+
+export async function updateOrderDeliveryTracking(
+  orderId: string,
+  patch: {
+    driverLat?: number;
+    driverLng?: number;
+    driverHeading?: number;
+    driverName?: string;
+    etaMinutes?: number;
+    etaText?: string;
+    distanceText?: string;
+    trackingActive?: boolean;
+    status?: OrderStatus;
+  }
+): Promise<void> {
+  const cleanPatch: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (
+    typeof patch.driverLat === 'number' &&
+    Number.isFinite(patch.driverLat) &&
+    patch.driverLat >= -90 &&
+    patch.driverLat <= 90
+  ) {
+    cleanPatch.driverLat = Number(patch.driverLat.toFixed(6));
+    cleanPatch.locationUpdatedAt = serverTimestamp();
+  }
+  if (
+    typeof patch.driverLng === 'number' &&
+    Number.isFinite(patch.driverLng) &&
+    patch.driverLng >= -180 &&
+    patch.driverLng <= 180
+  ) {
+    cleanPatch.driverLng = Number(patch.driverLng.toFixed(6));
+    cleanPatch.locationUpdatedAt = serverTimestamp();
+  }
+  if (
+    typeof patch.driverHeading === 'number' &&
+    Number.isFinite(patch.driverHeading)
+  ) {
+    const normalized = ((patch.driverHeading % 360) + 360) % 360;
+    cleanPatch.driverHeading = Number(normalized.toFixed(1));
+  }
+  if (patch.driverName !== undefined) {
+    cleanPatch.driverName = patch.driverName.trim().slice(0, 100);
+  }
+  if (typeof patch.etaMinutes === 'number' && Number.isFinite(patch.etaMinutes)) {
+    cleanPatch.etaMinutes = Math.max(0, Math.min(1440, Math.round(patch.etaMinutes)));
+  }
+  if (patch.etaText !== undefined) {
+    cleanPatch.etaText = patch.etaText.trim().slice(0, 60);
+  }
+  if (patch.distanceText !== undefined) {
+    cleanPatch.distanceText = patch.distanceText.trim().slice(0, 60);
+  }
+  if (patch.trackingActive !== undefined) {
+    cleanPatch.trackingActive = patch.trackingActive;
+  }
+  if (patch.status !== undefined) {
+    cleanPatch.status = patch.status;
+  }
+
+  try {
+    await updateDoc(doc(db, 'orders', orderId), cleanPatch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
+  }
+}
+
+export function subscribeOrderMessages(
+  orderId: string,
+  onUpdate: (messages: OrderChatMessage[]) => void
+): Unsubscribe {
+  const path = `orders/${orderId}/messages`;
+  const q = query(collection(db, 'orders', orderId, 'messages'), limit(200));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<OrderChatMessage, 'id'>),
+      }));
+      items.sort(
+        (a, b) =>
+          (a.createdAt?.toMillis() ?? Number.MAX_SAFE_INTEGER) -
+          (b.createdAt?.toMillis() ?? Number.MAX_SAFE_INTEGER)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function sendOrderMessage(params: {
+  orderId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: OrderChatSenderRole;
+  text: string;
+}): Promise<void> {
+  const { orderId, senderId, senderName, senderRole, text } = params;
+  const cleanText = text.trim().slice(0, 500);
+  if (!cleanText) return;
+
+  const ref = doc(collection(db, 'orders', orderId, 'messages'));
+  try {
+    await setDoc(ref, {
+      orderId,
+      senderId,
+      senderName: senderName.trim().slice(0, 100) || (senderRole === 'cliente' ? 'Cliente' : 'Repartidor'),
+      senderRole,
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `orders/${orderId}/messages`
+    );
+  }
+}
+
+// --- Admin Operations ---
+
+export async function adminCreateDemoBusiness(params: {
+  stall: Stall;
+  user: User;
+  businessName: string;
+  managerName: string;
+  phone: string;
+  address: string;
+  businessType: RentableBusinessType;
+  customCategory?: string;
+  monthlyFee?: number;
+  seedSampleProducts?: boolean;
+}): Promise<void> {
+  const {
+    stall,
+    user,
+    businessName,
+    managerName,
+    phone,
+    address,
+    businessType,
+    customCategory = '',
+    monthlyFee,
+    seedSampleProducts = true,
+  } = params;
+
+  if (user.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+    throw new Error(
+      `Solo la cuenta administradora (${ADMIN_EMAIL}) puede crear negocios Demo.`
+    );
+  }
+
+  const minDemoFee = businessType === 'ambulante' ? 75 : 150;
+  const fee =
+    typeof monthlyFee === 'number' && monthlyFee >= minDemoFee
+      ? Math.round(monthlyFee)
+      : BUSINESS_PLANS[businessType].monthlyFee;
+
+  const nextDue = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const cleanName = (businessName.trim() || `Demo Casilla #${stall.stallNumber}`).slice(0, 100);
+  const cleanManager = (managerName.trim() || user.displayName || 'Administrador Demo').slice(0, 100);
+  const cleanPhone = (phone.trim() || '5555-0100').slice(0, 30);
+  const cleanAddress = (address.trim() || 'Plaza KioskoGT Demo').slice(0, 240);
+  const cleanCategory =
+    businessType === 'otro' ? (customCategory.trim() || 'Negocio Demo').slice(0, 60) : '';
+
+  const existingMethods = Array.isArray(stall.paymentMethods)
+    ? stall.paymentMethods
+    : ['Efectivo contra entrega'];
+  const mergedMethods = Array.from(
+    new Set([...existingMethods, 'Zigi / Fri'])
+  ).slice(0, 10);
+
+  const existingQrs = Array.isArray(stall.paymentQrs) ? stall.paymentQrs : [];
+  const hasOfficialZigiQr = existingQrs.some(
+    (qr) => qr.imageUrl === ZIGI_ACCOUNT_INFO.qrImageUrl
+  );
+  const mergedQrs =
+    !hasOfficialZigiQr && existingQrs.length < 4
+      ? [
+          ...existingQrs,
+          {
+            id: 'zigi-demo-qr',
+            provider: 'Zigi',
+            alias: ZIGI_ACCOUNT_INFO.alias,
+            imageUrl: ZIGI_ACCOUNT_INFO.qrImageUrl,
+            instructions: 'Escanea o descarga el QR para pagar rápido con Zigi.',
+          },
+        ]
+      : existingQrs;
+
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, 'stalls', stall.id), {
+    occupancyStatus: 'occupied',
+    subscriptionStatus: 'active',
+    ownerId: user.uid,
+    businessName: cleanName,
+    businessType,
+    customCategory: cleanCategory,
+    monthlyFee: fee,
+    publicZone: cleanAddress.slice(0, 100),
+    paymentMethods: mergedMethods,
+    paymentQrs: mergedQrs,
+    storeQrUrl: '',
+    storeQrCaption: '',
+    qrToken: generateUniqueQrToken(stall.stallNumber),
+    ...(businessType === 'ambulante'
+      ? {
+          themeColor: '#FFFBEB',
+          accentColor: '#92400E',
+          textColor: '#111815',
+          logoUrl:
+            stall.logoUrl ||
+            '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+          scheduleText: 'Lun - Sáb 8:00 AM - 6:00 PM',
+        }
+      : {}),
+    isOpen: true,
+    inventoryReviewFrequency: 'biweekly',
+    activatedAt: serverTimestamp(),
+    nextPaymentDueAt: Timestamp.fromDate(nextDue),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'stalls', stall.id, 'private', 'contact'), {
+    stallId: stall.id,
+    ownerId: user.uid,
+    managerName: cleanManager,
+    phone: cleanPhone,
+    address: cleanAddress,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (seedSampleProducts) {
+    const sampleProducts =
+      businessType === 'ambulante'
+        ? [
+            {
+              name: 'Chocobanano Artesanal Demo',
+              presentation: 'Unidad grande',
+              category: 'Postres',
+              variantsText: 'Maní, Coco, Chispas',
+              price: 5,
+              costPrice: 2.25,
+              stock: 30,
+              minStock: 8,
+              imageUrl:
+                '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+            },
+            {
+              name: 'Tostadas Típicas Demo',
+              presentation: 'Orden de 3 uds',
+              category: 'Antojitos',
+              variantsText: 'Guacamol, Frijol, Salsa',
+              price: 15,
+              costPrice: 7,
+              stock: 20,
+              minStock: 5,
+              imageUrl:
+                '/src/assets/images/tienda_barrio_logo_1797458675443.jpg',
+            },
+            {
+              name: 'Refresco de Horchata Demo',
+              presentation: 'Vaso 16 oz',
+              category: 'Bebidas',
+              variantsText: 'Fría, Con canela',
+              price: 10,
+              costPrice: 4,
+              stock: 4,
+              minStock: 6,
+              imageUrl:
+                '/src/assets/images/distribuidora_mayorista_logo_1797458675494.jpg',
+            },
+          ]
+        : [
+            {
+              name: 'Café Molido Demo',
+              presentation: 'Bolsa 1 lb',
+              category: 'Bebidas',
+              variantsText: 'Tueste medio, Tueste oscuro',
+              price: 38,
+              costPrice: 22,
+              stock: 18,
+              minStock: 5,
+              imageUrl:
+                '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+            },
+            {
+              name: 'Galletas Artesanales Demo',
+              presentation: 'Paquete 8 uds',
+              category: 'Snacks',
+              variantsText: 'Vainilla, Chocolate',
+              price: 16,
+              costPrice: 9,
+              stock: 25,
+              minStock: 6,
+              imageUrl:
+                '/src/assets/images/tienda_barrio_logo_1797458675443.jpg',
+            },
+            {
+              name: 'Agua Pura Demo',
+              presentation: 'Botella 600 ml',
+              category: 'Bebidas',
+              variantsText: 'Fría, Al tiempo',
+              price: 6,
+              costPrice: 2.5,
+              stock: 3,
+              minStock: 5,
+              imageUrl:
+                '/src/assets/images/distribuidora_mayorista_logo_1797458675494.jpg',
+            },
+          ];
+
+    sampleProducts.forEach((p, idx) => {
+      const ref = doc(collection(db, 'stalls', stall.id, 'products'));
+      batch.set(ref, {
+        stallId: stall.id,
+        ownerId: user.uid,
+        name: `${p.name} #${idx + 1}`.slice(0, 100),
+        presentation: p.presentation,
+        category: p.category,
+        variantsText: p.variantsText,
+        price: p.price,
+        costPrice: p.costPrice,
+        stock: p.stock,
+        minStock: p.minStock,
+        imageUrl: p.imageUrl,
+        available: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stalls/${stall.id}`);
+  }
+}
+
+export async function adminApprovePayment(
+  payment: ZigiPayment,
+  stall: Stall
+): Promise<void> {
+  const batch = writeBatch(db);
+  const baseDate =
+    stall.nextPaymentDueAt && stall.nextPaymentDueAt.toMillis() > Date.now()
+      ? stall.nextPaymentDueAt.toDate()
+      : new Date();
+  const nextDue = new Date(baseDate.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+  batch.update(doc(db, 'payments', payment.id), {
+    status: 'approved',
+    adminNote: 'Pago Zigi verificado y casilla habilitada',
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(doc(db, 'stalls', stall.id), {
+    occupancyStatus: 'occupied',
+    subscriptionStatus: 'active',
+    isOpen: true,
+    ...(stall.qrToken ? {} : { qrToken: generateUniqueQrToken(stall.stallNumber) }),
+    activatedAt: stall.activatedAt || serverTimestamp(),
+    nextPaymentDueAt: Timestamp.fromDate(nextDue),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `payments/${payment.id}`
+    );
+  }
+}
+
+export async function adminRejectPayment(
+  payment: ZigiPayment,
+  stall: Stall | undefined,
+  reason: string
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'payments', payment.id), {
+    status: 'rejected',
+    adminNote: reason.trim().slice(0, 240) || 'Comprobante Zigi no verificado',
+    updatedAt: serverTimestamp(),
+  });
+
+  if (payment.paymentKind === 'initial_rental' && stall?.occupancyStatus === 'pending') {
+    batch.update(doc(db, 'stalls', stall.id), {
+      occupancyStatus: 'available',
+      subscriptionStatus: 'none',
+      ownerId: '',
+      businessName: '',
+      businessType: 'none',
+      customCategory: '',
+      monthlyFee: 0,
+      publicZone: '',
+      storeQrUrl: '',
+      storeQrCaption: '',
+      qrToken: '',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `payments/${payment.id}`
+    );
+  }
+}
+
+export async function adminUpdateStallSubscription(params: {
+  stallId: string;
+  subscriptionStatus: SubscriptionStatus;
+  daysOffsetFromNow?: number;
+  releaseToAvailable?: boolean;
+}): Promise<void> {
+  const { stallId, subscriptionStatus, daysOffsetFromNow, releaseToAvailable } =
+    params;
+
+  if (releaseToAvailable) {
+    try {
+      await updateDoc(doc(db, 'stalls', stallId), {
+        occupancyStatus: 'available',
+        subscriptionStatus: 'none',
+        ownerId: '',
+        businessName: '',
+        businessType: 'none',
+        customCategory: '',
+        monthlyFee: 0,
+        logoUrl: '',
+        isOpen: false,
+        scheduleText: 'Lun - Sáb 7:00 AM - 8:00 PM',
+        deliveryType: 'free',
+        deliveryFee: 0,
+        deliveryWorkersCount: 1,
+        allowPickup: true,
+        minOrderAmount: 0,
+        coverageZones: '',
+        estimatedDeliveryText: '',
+        paymentMethods: ['Efectivo contra entrega'],
+        paymentQrs: [],
+        bankAccounts: [],
+        themeColor: '#FFFFFF',
+        accentColor: '#124E3F',
+        textColor: '#111815',
+        publicZone: '',
+        storeQrUrl: '',
+        storeQrCaption: '',
+        qrToken: '',
+        lastPaymentId: null,
+        ratingAvg: 0,
+        ratingCount: 0,
+        hasActivePromotions: false,
+        searchKeywords: '',
+        planTier: 'basic',
+        livePlanActiveUntil: null,
+        isLiveNow: false,
+        liveTitle: '',
+        liveUrl: '',
+        liveScheduledFor: '',
+        liveHighlightText: '',
+        liveStartedAt: null,
+        activatedAt: null,
+        nextPaymentDueAt: null,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+    }
+    return;
+  }
+
+  const updatePayload: Record<string, unknown> = {
+    subscriptionStatus,
+    occupancyStatus: 'occupied',
+    updatedAt: serverTimestamp(),
+  };
+
+  if (subscriptionStatus === 'suspended') {
+    updatePayload.isOpen = false;
+  }
+
+  if (daysOffsetFromNow !== undefined) {
+    const targetDate = new Date(
+      Date.now() + daysOffsetFromNow * 24 * 60 * 60 * 1000
+    );
+    updatePayload.nextPaymentDueAt = Timestamp.fromDate(targetDate);
+  }
+
+  try {
+    await updateDoc(doc(db, 'stalls', stallId), updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+  }
+}
+
+export async function adminCreateAvailableStall(
+  nextStallNumber: number
+): Promise<void> {
+  return adminCreateAvailableStallsBatch(nextStallNumber, 1);
+}
+
+export async function adminCreateAvailableStallsBatch(
+  startStallNumber: number,
+  count: number
+): Promise<void> {
+  const safeCount = Math.max(1, Math.min(60, Math.floor(count)));
+  const batch = writeBatch(db);
+
+  for (let offset = 0; offset < safeCount; offset++) {
+    const stallNumber = startStallNumber + offset;
+    if (stallNumber > 500) break;
+    const id = `casilla-${String(stallNumber).padStart(2, '0')}`;
+    batch.set(doc(db, 'stalls', id), {
+      stallNumber,
+      isPublicListing: true,
+      occupancyStatus: 'available',
+      subscriptionStatus: 'none',
+      ownerId: '',
+      businessName: '',
+      businessType: 'none',
+      customCategory: '',
+      monthlyFee: 0,
+      logoUrl: '',
+      isOpen: false,
+      scheduleText: 'Lun - Sáb 7:00 AM - 8:00 PM',
+      deliveryType: 'free',
+      deliveryFee: 0,
+      deliveryWorkersCount: 1,
+      paymentMethods: ['Efectivo contra entrega'],
+      themeColor: '#FFFFFF',
+      accentColor: '#124E3F',
+      textColor: '#111815',
+      publicZone: '',
+      activatedAt: null,
+      nextPaymentDueAt: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'stalls');
+  }
+}
+
+export async function adminEnsureMinimumStalls(
+  existingStalls: Stall[],
+  targetCount = 36
+): Promise<number> {
+  const existingNumbers = new Set(existingStalls.map((s) => s.stallNumber));
+  const missingNumbers: number[] = [];
+  for (let i = 1; i <= targetCount; i++) {
+    if (!existingNumbers.has(i)) {
+      missingNumbers.push(i);
+    }
+  }
+  if (missingNumbers.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  for (const stallNumber of missingNumbers) {
+    const id = `casilla-${String(stallNumber).padStart(2, '0')}`;
+    batch.set(doc(db, 'stalls', id), {
+      stallNumber,
+      isPublicListing: true,
+      occupancyStatus: 'available',
+      subscriptionStatus: 'none',
+      ownerId: '',
+      businessName: '',
+      businessType: 'none',
+      customCategory: '',
+      monthlyFee: 0,
+      logoUrl: '',
+      isOpen: false,
+      scheduleText: 'Lun - Sáb 7:00 AM - 8:00 PM',
+      deliveryType: 'free',
+      deliveryFee: 0,
+      deliveryWorkersCount: 1,
+      paymentMethods: ['Efectivo contra entrega'],
+      themeColor: '#FFFFFF',
+      accentColor: '#124E3F',
+      textColor: '#111815',
+      publicZone: '',
+      activatedAt: null,
+      nextPaymentDueAt: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return missingNumbers.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'stalls');
+  }
+}
+
+export async function adminSeedMarketplace(adminUid: string): Promise<void> {
+  const existing = await getDocs(query(collection(db, 'stalls'), limit(1)));
+  if (!existing.empty) {
+    return;
+  }
+
+  const batch = writeBatch(db);
+  const now = Date.now();
+  const in25Days = Timestamp.fromDate(new Date(now + 25 * 24 * 60 * 60 * 1000));
+  const fiveDaysAgo = Timestamp.fromDate(new Date(now - 5 * 24 * 60 * 60 * 1000));
+  const twoDaysAgo = Timestamp.fromDate(new Date(now - 2 * 24 * 60 * 60 * 1000));
+  const thirtyDaysAgo = Timestamp.fromDate(
+    new Date(now - 30 * 24 * 60 * 60 * 1000)
+  );
+
+  const presets: Array<{
+    num: number;
+    occ: 'available' | 'occupied';
+    sub: SubscriptionStatus;
+    name: string;
+    type: 'none' | 'ambulante' | 'tienda' | 'abarroteria' | 'distribuidora' | 'otro';
+    custom: string;
+    fee: number;
+    logo: string;
+    open: boolean;
+    delType: 'free' | 'paid';
+    delFee: number;
+    theme: string;
+    accent: string;
+    due: Timestamp | null;
+    products?: Array<{ name: string; pres: string; price: number; img: string }>;
+  }> = [
+    {
+      num: 1,
+      occ: 'occupied',
+      sub: 'active',
+      name: 'Tienda La Bendición',
+      type: 'tienda',
+      custom: '',
+      fee: 300,
+      logo: '/src/assets/images/tienda_barrio_logo_1797458675443.jpg',
+      open: true,
+      delType: 'free',
+      delFee: 0,
+      theme: '#FFFDF7',
+      accent: '#2E7D32',
+      due: in25Days,
+      products: [
+        {
+          name: 'Café Molido de Origen',
+          pres: 'Bolsa 250g',
+          price: 28,
+          img: '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+        },
+        {
+          name: 'Leche Entera Fresca',
+          pres: 'Botella 1 Litro',
+          price: 15,
+          img: '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+        },
+        {
+          name: 'Tortillas de Maíz Calientes',
+          pres: 'Canasta 12 unidades',
+          price: 8,
+          img: '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+        },
+      ],
+    },
+    {
+      num: 2,
+      occ: 'occupied',
+      sub: 'active',
+      name: 'Abarrotería El Quetzal',
+      type: 'abarroteria',
+      custom: '',
+      fee: 500,
+      logo: '/src/assets/images/abarroteria_mercado_logo_1797458675533.jpg',
+      open: true,
+      delType: 'paid',
+      delFee: 12,
+      theme: '#F8FAFC',
+      accent: '#B45309',
+      due: in25Days,
+      products: [
+        {
+          name: 'Frijol Negro Volcán',
+          pres: 'Bolsa 5 Libras',
+          price: 42,
+          img: '/src/assets/images/abarroteria_mercado_logo_1797458675533.jpg',
+        },
+        {
+          name: 'Arroz Blanco Extra',
+          pres: 'Bolsa 5 kg',
+          price: 55,
+          img: '/src/assets/images/abarroteria_mercado_logo_1797458675533.jpg',
+        },
+        {
+          name: 'Aceite Vegetal Puro',
+          pres: 'Galón 3.78L',
+          price: 68,
+          img: '/src/assets/images/abarroteria_mercado_logo_1797458675533.jpg',
+        },
+      ],
+    },
+    {
+      num: 3,
+      occ: 'occupied',
+      sub: 'active',
+      name: 'Distribuidora Central GT',
+      type: 'distribuidora',
+      custom: '',
+      fee: 700,
+      logo: '/src/assets/images/distribuidora_mayorista_logo_1797458675494.jpg',
+      open: false,
+      delType: 'paid',
+      delFee: 25,
+      theme: '#F1F5F9',
+      accent: '#1D4ED8',
+      due: in25Days,
+      products: [
+        {
+          name: 'Agua Pura Fardo',
+          pres: 'Paquete 24 botellas',
+          price: 48,
+          img: '/src/assets/images/distribuidora_mayorista_logo_1797458675494.jpg',
+        },
+        {
+          name: 'Gaseosas Surtidas',
+          pres: 'Caja 24 latas',
+          price: 96,
+          img: '/src/assets/images/distribuidora_mayorista_logo_1797458675494.jpg',
+        },
+      ],
+    },
+    {
+      num: 4,
+      occ: 'occupied',
+      sub: 'active',
+      name: 'Panadería San José',
+      type: 'otro',
+      custom: 'Panadería',
+      fee: 300,
+      logo: '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+      open: true,
+      delType: 'free',
+      delFee: 0,
+      theme: '#FFFBEB',
+      accent: '#78350F',
+      due: twoDaysAgo,
+      products: [
+        {
+          name: 'Pan Francés Recién Horneado',
+          pres: 'Bolsa 6 filas',
+          price: 12,
+          img: '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+        },
+        {
+          name: 'Champurradas Artesanales',
+          pres: 'Paquete 10 unidades',
+          price: 18,
+          img: '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+        },
+      ],
+    },
+    {
+      num: 5,
+      occ: 'occupied',
+      sub: 'suspended',
+      name: 'Mini Súper Zona 7',
+      type: 'tienda',
+      custom: '',
+      fee: 300,
+      logo: '/src/assets/images/tienda_barrio_logo_1797458675443.jpg',
+      open: false,
+      delType: 'free',
+      delFee: 0,
+      theme: '#FFFFFF',
+      accent: '#124E3F',
+      due: fiveDaysAgo,
+    },
+    {
+      num: 6,
+      occ: 'occupied',
+      sub: 'active',
+      name: 'Antojitos Doña Rosa',
+      type: 'ambulante',
+      custom: '',
+      fee: 75,
+      logo: '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+      open: true,
+      delType: 'free',
+      delFee: 0,
+      theme: '#FFFBEB',
+      accent: '#92400E',
+      due: in25Days,
+      products: [
+        {
+          name: 'Chocobanano Artesanal',
+          pres: 'Unidad grande',
+          price: 5,
+          img: '/src/assets/images/productos_canasta_basica_1797458676286.jpg',
+        },
+        {
+          name: 'Tostadas Típicas',
+          pres: 'Orden de 3 uds',
+          price: 15,
+          img: '/src/assets/images/tienda_barrio_logo_1797458675443.jpg',
+        },
+        {
+          name: 'Refresco de Horchata',
+          pres: 'Vaso 16 oz',
+          price: 10,
+          img: '/src/assets/images/distribuidora_mayorista_logo_1797458675494.jpg',
+        },
+      ],
+    },
+  ];
+
+  for (let i = 1; i <= 36; i++) {
+    const id = `casilla-${String(i).padStart(2, '0')}`;
+    const p = presets.find((item) => item.num === i);
+    if (p) {
+      batch.set(doc(db, 'stalls', id), {
+        stallNumber: i,
+        isPublicListing: true,
+        occupancyStatus: p.occ,
+        subscriptionStatus: p.sub,
+        ownerId: adminUid,
+        businessName: p.name,
+        businessType: p.type,
+        customCategory: p.custom,
+        monthlyFee: p.fee,
+        logoUrl: p.logo,
+        isOpen: p.open,
+        scheduleText: 'Lun - Dom 7:00 AM - 8:30 PM',
+        deliveryType: p.delType,
+        deliveryFee: p.delFee,
+        deliveryWorkersCount: 2,
+        paymentMethods: ['Efectivo contra entrega', 'Zigi / Fri', 'Transferencia bancaria'],
+        themeColor: p.theme,
+        accentColor: p.accent,
+        textColor: '#111815',
+        publicZone: `Sector Kiosko #${i}`,
+        activatedAt: thirtyDaysAgo,
+        nextPaymentDueAt: p.due,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (p.products) {
+        p.products.forEach((prod, idx) => {
+          const prodRef = doc(db, 'stalls', id, 'products', `prod-${idx + 1}`);
+          batch.set(prodRef, {
+            stallId: id,
+            ownerId: adminUid,
+            name: prod.name,
+            presentation: prod.pres,
+            price: prod.price,
+            imageUrl: prod.img,
+            available: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+    } else {
+      batch.set(doc(db, 'stalls', id), {
+        stallNumber: i,
+        isPublicListing: true,
+        occupancyStatus: 'available',
+        subscriptionStatus: 'none',
+        ownerId: '',
+        businessName: '',
+        businessType: 'none',
+        customCategory: '',
+        monthlyFee: 0,
+        logoUrl: '',
+        isOpen: false,
+        scheduleText: 'Lun - Sáb 7:00 AM - 8:00 PM',
+        deliveryType: 'free',
+        deliveryFee: 0,
+        deliveryWorkersCount: 1,
+        paymentMethods: ['Efectivo contra entrega'],
+        themeColor: '#FFFFFF',
+        accentColor: '#124E3F',
+        textColor: '#111815',
+        publicZone: '',
+        activatedAt: null,
+        nextPaymentDueAt: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'stalls');
+  }
+}
+
+export async function syncStallSearchKeywords(
+  stallId: string,
+  products: Array<Pick<Product, 'name' | 'category' | 'available'>>
+): Promise<void> {
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  for (const prod of products) {
+    if (!prod.available) continue;
+    for (const raw of [prod.name, prod.category || '']) {
+      const cleaned = raw.trim().toLowerCase();
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      tokens.push(cleaned);
+    }
+  }
+  const compact = tokens.join(' ').slice(0, 400);
+  try {
+    await updateDoc(doc(db, 'stalls', stallId), {
+      searchKeywords: compact,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Best-effort search index update; do not interrupt inventory flow.
+  }
+}
+
+export function subscribeStallPromotions(
+  stallId: string,
+  onData: (promos: StallPromotion[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'stalls', stallId, 'promotions'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: StallPromotion[] = snap.docs.map((d) => ({
+        ...(d.data() as Omit<StallPromotion, 'id'>),
+        id: d.id,
+      }));
+      list.sort((a, b) => {
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        return (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0);
+      });
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function fetchActiveStallPromotions(
+  stallId: string
+): Promise<StallPromotion[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'stalls', stallId, 'promotions'),
+        where('active', '==', true),
+        limit(30)
+      )
+    );
+    const now = Date.now();
+    return snap.docs
+      .map((d) => ({ ...(d.data() as Omit<StallPromotion, 'id'>), id: d.id }))
+      .filter((p) => !p.expiresAt || p.expiresAt.toMillis() >= now);
+  } catch {
+    return [];
+  }
+}
+
+async function syncStallHasActivePromotions(
+  stallId: string,
+  knownActive?: boolean
+): Promise<void> {
+  try {
+    let hasActive = knownActive;
+    if (hasActive === undefined) {
+      const snap = await getDocs(
+        query(
+          collection(db, 'stalls', stallId, 'promotions'),
+          where('active', '==', true),
+          limit(10)
+        )
+      );
+      const now = Date.now();
+      hasActive = snap.docs.some((d) => {
+        const exp = (d.data() as StallPromotion).expiresAt;
+        return !exp || exp.toMillis() >= now;
+      });
+    }
+    await updateDoc(doc(db, 'stalls', stallId), {
+      hasActivePromotions: Boolean(hasActive),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Best-effort flag sync.
+  }
+}
+
+export async function upsertStallPromotion(params: {
+  stallId: string;
+  ownerId: string;
+  promoId?: string;
+  kind: PromotionKind;
+  title: string;
+  description: string;
+  code: string;
+  discountType: DiscountType;
+  discountValue: number;
+  minOrderAmount: number;
+  bundlePrice?: number;
+  active: boolean;
+  expiresAtIso?: string;
+}): Promise<string> {
+  const {
+    stallId,
+    ownerId,
+    promoId,
+    kind,
+    title,
+    description,
+    code,
+    discountType,
+    discountValue,
+    minOrderAmount,
+    bundlePrice,
+    active,
+    expiresAtIso,
+  } = params;
+
+  const cleanTitle = title.trim().slice(0, 80);
+  if (cleanTitle.length < 2) {
+    throw new Error('Ingresa un título válido (mínimo 2 caracteres).');
+  }
+  assertAllowedCommercialContent([cleanTitle, description, code]);
+  const cleanCode = code.trim().toUpperCase().replace(/\s+/g, '').slice(0, 32);
+  const clampedValue =
+    discountType === 'percent'
+      ? Math.max(0, Math.min(95, Number(discountValue) || 0))
+      : Math.max(0, Math.min(100000, Number(discountValue) || 0));
+
+  let expiresAt: Timestamp | null = null;
+  if (expiresAtIso && expiresAtIso.trim()) {
+    const dt = new Date(`${expiresAtIso.trim()}T23:59:59`);
+    if (!Number.isNaN(dt.getTime())) {
+      expiresAt = Timestamp.fromDate(dt);
+    }
+  }
+
+  const ref = promoId
+    ? doc(db, 'stalls', stallId, 'promotions', promoId)
+    : doc(collection(db, 'stalls', stallId, 'promotions'));
+
+  const payload: Record<string, unknown> = {
+    stallId,
+    ownerId,
+    kind,
+    title: cleanTitle,
+    description: description.trim().slice(0, 200),
+    code: cleanCode,
+    discountType,
+    discountValue: Number(clampedValue.toFixed(2)),
+    minOrderAmount: Math.max(
+      0,
+      Math.min(100000, Number((Number(minOrderAmount) || 0).toFixed(2)))
+    ),
+    active: Boolean(active),
+    expiresAt,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (typeof bundlePrice === 'number' && Number.isFinite(bundlePrice) && bundlePrice >= 0) {
+    payload.bundlePrice = Math.min(100000, Number(bundlePrice.toFixed(2)));
+  }
+
+  try {
+    if (promoId) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+    await syncStallHasActivePromotions(stallId, active ? true : undefined);
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      promoId ? OperationType.UPDATE : OperationType.CREATE,
+      `stalls/${stallId}/promotions/${ref.id}`
+    );
+  }
+}
+
+export async function deleteStallPromotion(
+  stallId: string,
+  promoId: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'stalls', stallId, 'promotions', promoId));
+    await syncStallHasActivePromotions(stallId);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `stalls/${stallId}/promotions/${promoId}`
+    );
+  }
+}
+
+export async function logStallAuditEvent(params: {
+  stallId: string;
+  ownerId: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  summary: string;
+}): Promise<void> {
+  const { stallId, ownerId, actorName, actorRole, action, summary } = params;
+  if (!stallId || !ownerId) return;
+  const cleanSummary = summary.trim().slice(0, 240);
+  const cleanAction = action.trim().slice(0, 60);
+  if (cleanSummary.length < 2 || cleanAction.length < 2) return;
+  try {
+    const logRef = doc(collection(db, 'stalls', stallId, 'auditLogs'));
+    await setDoc(logRef, {
+      stallId,
+      ownerId,
+      actorName: (actorName || 'Usuario').trim().slice(0, 100),
+      actorRole: (actorRole || 'owner').trim().slice(0, 40),
+      action: cleanAction,
+      summary: cleanSummary,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Audit logging is best-effort and must never break primary actions.
+  }
+}
+
+export function subscribeStallAuditLogs(
+  stallId: string,
+  onData: (logs: StallAuditLog[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'stalls', stallId, 'auditLogs'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: StallAuditLog[] = snap.docs.map((d) => ({
+        ...(d.data() as Omit<StallAuditLog, 'id'>),
+        id: d.id,
+      }));
+      list.sort(
+        (a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function createSupportTicket(params: {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  subject: string;
+  message: string;
+}): Promise<string> {
+  const cleanSubject = params.subject.trim().slice(0, 120);
+  const cleanMessage = params.message.trim().slice(0, 1000);
+  if (cleanSubject.length < 3) {
+    throw new Error('Escribe un asunto de al menos 3 caracteres.');
+  }
+  if (cleanMessage.length < 5) {
+    throw new Error('Describe tu consulta (mínimo 5 caracteres).');
+  }
+  const ticketRef = doc(collection(db, 'supportTickets'));
+  try {
+    await setDoc(ticketRef, {
+      userId: params.userId,
+      userName: (params.userName || 'Usuario').trim().slice(0, 100),
+      userEmail: params.userEmail.trim().slice(0, 180),
+      subject: cleanSubject,
+      message: cleanMessage,
+      status: 'abierto',
+      createdAt: serverTimestamp(),
+    });
+    return ticketRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'supportTickets');
+  }
+}
+
+export function subscribeMySupportTickets(
+  userId: string,
+  onData: (tickets: SupportTicket[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'supportTickets'),
+    where('userId', '==', userId),
+    limit(25)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: SupportTicket[] = snap.docs.map((d) => ({
+        ...(d.data() as Omit<SupportTicket, 'id'>),
+        id: d.id,
+      }));
+      list.sort(
+        (a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
+}
+
+// --- Live Streams, Paid Live Plans & Safety Reports ---
+
+export async function updateStallLiveStream(params: {
+  stallId: string;
+  isLiveNow: boolean;
+  liveTitle?: string;
+  livePlatform?: LivePlatform;
+  liveUrl?: string;
+  liveScheduledFor?: string;
+  liveHighlightText?: string;
+  turnOffOnly?: boolean;
+}): Promise<void> {
+  const {
+    stallId,
+    isLiveNow,
+    liveTitle = '',
+    livePlatform = 'tiktok',
+    liveUrl = '',
+    liveScheduledFor = '',
+    liveHighlightText = '',
+    turnOffOnly = false,
+  } = params;
+
+  if (!turnOffOnly) {
+    assertAllowedCommercialContent([liveTitle, liveHighlightText]);
+  }
+
+  if (turnOffOnly) {
+    try {
+      await updateDoc(doc(db, 'stalls', stallId), {
+        isLiveNow: false,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+    }
+    return;
+  }
+
+  const cleanUrl = liveUrl.trim().slice(0, 300);
+  if (cleanUrl && !cleanUrl.toLowerCase().startsWith('https://')) {
+    throw new Error('El enlace de transmisión debe iniciar con https://');
+  }
+  if (isLiveNow && !cleanUrl) {
+    throw new Error(
+      'Agrega el enlace https:// de tu transmisión antes de activar EN VIVO.'
+    );
+  }
+
+  const cleanTitle = liveTitle.trim().slice(0, 80);
+  const cleanSchedule = liveScheduledFor.trim().slice(0, 60);
+  const cleanHighlight = liveHighlightText.trim().slice(0, 120);
+
+  try {
+    await updateDoc(doc(db, 'stalls', stallId), {
+      isLiveNow: Boolean(isLiveNow),
+      liveTitle: cleanTitle,
+      livePlatform,
+      liveUrl: cleanUrl,
+      liveScheduledFor: cleanSchedule,
+      liveHighlightText: cleanHighlight,
+      liveStartedAt: isLiveNow ? serverTimestamp() : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+  }
+}
+
+export async function submitLivePlanRequest(params: {
+  stall: Stall;
+  user: User;
+  plan: LivePlanOption;
+  zigiReference: string;
+  receiptUrl: string;
+}): Promise<string> {
+  const { stall, user, plan, zigiReference, receiptUrl } = params;
+  const cleanRef = zigiReference.trim().slice(0, 80);
+  if (cleanRef.length < 2) {
+    throw new Error('Ingresa la referencia de tu pago Zigi.');
+  }
+  if (!receiptUrl || receiptUrl.length < 50) {
+    throw new Error('Adjunta la captura de tu comprobante de pago Zigi.');
+  }
+
+  const reqRef = doc(collection(db, 'livePlanRequests'));
+  try {
+    await setDoc(reqRef, {
+      stallId: stall.id,
+      stallNumber: stall.stallNumber,
+      businessName: (stall.businessName || `Casilla #${stall.stallNumber}`).slice(0, 100),
+      ownerId: user.uid,
+      ownerEmail: (user.email || 'sin-correo@kioskogt.app').slice(0, 180),
+      planId: plan.id,
+      planLabel: plan.label.slice(0, 80),
+      amount: plan.price,
+      durationDays: plan.durationDays,
+      zigiReference: cleanRef,
+      receiptUrl: receiptUrl.slice(0, 65000),
+      status: 'pending',
+      adminNote: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return reqRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'livePlanRequests');
+  }
+}
+
+export function subscribeMyLivePlanRequests(
+  ownerId: string,
+  onUpdate: (requests: LivePlanRequest[]) => void
+): Unsubscribe {
+  const path = 'livePlanRequests';
+  const q = query(
+    collection(db, path),
+    where('ownerId', '==', ownerId),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({
+        ...(d.data() as Omit<LivePlanRequest, 'id'>),
+        id: d.id,
+      }));
+      items.sort(
+        (a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeAllLivePlanRequestsAdmin(
+  onUpdate: (requests: LivePlanRequest[]) => void
+): Unsubscribe {
+  const path = 'livePlanRequests';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({
+        ...(d.data() as Omit<LivePlanRequest, 'id'>),
+        id: d.id,
+      }));
+      items.sort((a, b) => {
+        if (a.status === 'pending' && b.status !== 'pending') return -1;
+        if (a.status !== 'pending' && b.status === 'pending') return 1;
+        return (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0);
+      });
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function adminApproveLivePlanRequest(
+  request: LivePlanRequest,
+  stall: Stall
+): Promise<Date> {
+  const baseMs =
+    stall.livePlanActiveUntil && stall.livePlanActiveUntil.toMillis() > Date.now()
+      ? stall.livePlanActiveUntil.toMillis()
+      : Date.now();
+  const activeUntil = new Date(
+    baseMs + request.durationDays * 24 * 60 * 60 * 1000
+  );
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'livePlanRequests', request.id), {
+    status: 'approved',
+    adminNote: `Activado (+${request.durationDays} día(s)) hasta ${activeUntil.toLocaleDateString('es-GT')}`,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'stalls', stall.id), {
+    planTier: 'live_plus',
+    livePlanActiveUntil: Timestamp.fromDate(activeUntil),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return activeUntil;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `livePlanRequests/${request.id}`
+    );
+  }
+}
+
+export async function adminRejectLivePlanRequest(
+  requestId: string,
+  reason: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'livePlanRequests', requestId), {
+      status: 'rejected',
+      adminNote: (
+        reason.trim() || 'Referencia Zigi no encontrada en estado de cuenta.'
+      ).slice(0, 240),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `livePlanRequests/${requestId}`
+    );
+  }
+}
+
+export async function adminGrantOrRevokeLivePlan(
+  stall: Stall,
+  daysToAdd: number | null
+): Promise<void> {
+  try {
+    if (daysToAdd === null) {
+      await updateDoc(doc(db, 'stalls', stall.id), {
+        planTier: 'basic',
+        livePlanActiveUntil: null,
+        isLiveNow: false,
+        liveStartedAt: null,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    const baseMs =
+      stall.livePlanActiveUntil && stall.livePlanActiveUntil.toMillis() > Date.now()
+        ? stall.livePlanActiveUntil.toMillis()
+        : Date.now();
+    const activeUntil = new Date(baseMs + daysToAdd * 24 * 60 * 60 * 1000);
+    await updateDoc(doc(db, 'stalls', stall.id), {
+      planTier: 'live_plus',
+      livePlanActiveUntil: Timestamp.fromDate(activeUntil),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+  }
+}
+
+export async function submitLiveReport(params: {
+  stall: Stall;
+  user: User;
+  reason: string;
+}): Promise<string> {
+  const cleanReason = params.reason.trim().slice(0, 400);
+  if (cleanReason.length < 5) {
+    throw new Error('Describe brevemente el motivo del reporte (mínimo 5 caracteres).');
+  }
+  const ref = doc(collection(db, 'liveReports'));
+  try {
+    await setDoc(ref, {
+      stallId: params.stall.id,
+      stallNumber: params.stall.stallNumber,
+      businessName: (params.stall.businessName || `Casilla #${params.stall.stallNumber}`).slice(0, 100),
+      liveUrl: (params.stall.liveUrl || '').slice(0, 300),
+      reporterId: params.user.uid,
+      reporterEmail: (params.user.email || 'sin-correo@kioskogt.app').slice(0, 180),
+      reason: cleanReason,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+    });
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'liveReports');
+  }
+}
+
+export function subscribeLiveReportsAdmin(
+  onUpdate: (reports: LiveReport[]) => void
+): Unsubscribe {
+  const path = 'liveReports';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({
+        ...(d.data() as Omit<LiveReport, 'id'>),
+        id: d.id,
+      }));
+      items.sort((a, b) => {
+        if (a.status === 'pending' && b.status !== 'pending') return -1;
+        if (a.status !== 'pending' && b.status === 'pending') return 1;
+        return (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0);
+      });
+      onUpdate(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function adminResolveLiveReport(reportId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'liveReports', reportId), {
+      status: 'reviewed',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `liveReports/${reportId}`);
+  }
+}
+
+

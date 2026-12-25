@@ -1,0 +1,1277 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'alexan23001@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function getStall(stallId) {
+      return get(/databases/$(database)/documents/stalls/$(stallId)).data;
+    }
+
+    function getOrder(orderId) {
+      return get(/databases/$(database)/documents/orders/$(orderId)).data;
+    }
+
+    function isStallOwner(stallId) {
+      return isSignedIn() && getStall(stallId).ownerId == request.auth.uid;
+    }
+
+    function isStallCurrentlyActive(stallData) {
+      return stallData.occupancyStatus == 'occupied'
+        && stallData.subscriptionStatus != 'suspended'
+        && (
+          stallData.nextPaymentDueAt == null ||
+          request.time <= stallData.nextPaymentDueAt + duration.value(3, 'd')
+        );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'phone', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.role in ['user', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPaymentMethodsList(list) {
+      return list is list
+        && list.size() <= 10
+        && (list.size() == 0 || (list[0] is string && list[0].size() <= 50));
+    }
+
+    function isValidPaymentQrsList(list) {
+      return list is list
+        && list.size() <= 4
+        && (
+          list.size() == 0 || (
+            list[0] is map
+            && list[0].keys().hasAll(['id', 'provider', 'alias', 'imageUrl'])
+            && list[0].keys().hasOnly(['id', 'provider', 'alias', 'imageUrl', 'instructions'])
+            && list[0].id is string && list[0].id.size() >= 1 && list[0].id.size() <= 60
+            && list[0].provider is string && list[0].provider.size() >= 1 && list[0].provider.size() <= 40
+            && list[0].alias is string && list[0].alias.size() <= 80
+            && list[0].imageUrl is string && list[0].imageUrl.size() <= 65000
+            && (!('instructions' in list[0]) || (list[0].instructions is string && list[0].instructions.size() <= 160))
+          )
+        );
+    }
+
+    function isValidBankAccountsList(list) {
+      return list is list
+        && list.size() <= 4
+        && (
+          list.size() == 0 || (
+            list[0] is map
+            && list[0].keys().hasAll(['id', 'bankName', 'accountType', 'accountNumber', 'accountHolder'])
+            && list[0].keys().hasOnly(['id', 'bankName', 'accountType', 'accountNumber', 'accountHolder', 'notes'])
+            && list[0].id is string && list[0].id.size() >= 1 && list[0].id.size() <= 60
+            && list[0].bankName is string && list[0].bankName.size() >= 1 && list[0].bankName.size() <= 60
+            && list[0].accountType is string && list[0].accountType.size() >= 1 && list[0].accountType.size() <= 30
+            && list[0].accountNumber is string && list[0].accountNumber.size() >= 1 && list[0].accountNumber.size() <= 50
+            && list[0].accountHolder is string && list[0].accountHolder.size() >= 1 && list[0].accountHolder.size() <= 100
+            && (!('notes' in list[0]) || (list[0].notes is string && list[0].notes.size() <= 160))
+          )
+        );
+    }
+
+    function isValidStall(data) {
+      return data.keys().hasAll([
+          'stallNumber', 'isPublicListing', 'occupancyStatus', 'subscriptionStatus',
+          'ownerId', 'businessName', 'businessType', 'customCategory', 'monthlyFee',
+          'logoUrl', 'isOpen', 'scheduleText', 'deliveryType', 'deliveryFee',
+          'deliveryWorkersCount', 'paymentMethods', 'themeColor', 'accentColor',
+          'textColor', 'publicZone', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'stallNumber', 'isPublicListing', 'occupancyStatus', 'subscriptionStatus',
+          'ownerId', 'businessName', 'businessType', 'customCategory', 'monthlyFee',
+          'logoUrl', 'isOpen', 'scheduleText', 'deliveryType', 'deliveryFee',
+          'deliveryWorkersCount', 'allowPickup', 'minOrderAmount', 'coverageZones',
+          'estimatedDeliveryText', 'paymentMethods', 'paymentQrs', 'bankAccounts',
+          'themeColor', 'accentColor', 'textColor', 'publicZone', 'storeQrUrl',
+          'storeQrCaption', 'qrToken', 'lastPaymentId',
+          'inventoryReviewFrequency', 'lastInventoryReviewAt',
+          'nextInventoryReviewDueAt', 'ratingAvg', 'ratingCount',
+          'hasActivePromotions', 'searchKeywords', 'planTier',
+          'livePlanActiveUntil', 'isLiveNow', 'liveTitle', 'livePlatform',
+          'liveUrl', 'liveScheduledFor', 'liveHighlightText', 'liveStartedAt',
+          'activatedAt', 'nextPaymentDueAt', 'createdAt', 'updatedAt'
+        ])
+        && data.stallNumber is int && data.stallNumber >= 1 && data.stallNumber <= 500
+        && data.isPublicListing is bool
+        && data.occupancyStatus in ['available', 'pending', 'occupied']
+        && data.subscriptionStatus in ['none', 'active', 'overdue', 'suspended']
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.businessName is string && data.businessName.size() <= 100
+        && data.businessType in ['none', 'ambulante', 'tienda', 'abarroteria', 'distribuidora', 'otro']
+        && data.customCategory is string && data.customCategory.size() <= 60
+        && (data.monthlyFee is int || data.monthlyFee is float) && data.monthlyFee >= 0 && data.monthlyFee <= 10000
+        && data.logoUrl is string && data.logoUrl.size() <= 65000
+        && data.isOpen is bool
+        && data.scheduleText is string && data.scheduleText.size() <= 120
+        && data.deliveryType in ['free', 'paid']
+        && (data.deliveryFee is int || data.deliveryFee is float) && data.deliveryFee >= 0 && data.deliveryFee <= 1000
+        && data.deliveryWorkersCount is int && data.deliveryWorkersCount >= 0 && data.deliveryWorkersCount <= 200
+        && (!('allowPickup' in data) || data.allowPickup is bool)
+        && (!('minOrderAmount' in data) || ((data.minOrderAmount is int || data.minOrderAmount is float) && data.minOrderAmount >= 0 && data.minOrderAmount <= 100000))
+        && (!('coverageZones' in data) || (data.coverageZones is string && data.coverageZones.size() <= 200))
+        && (!('estimatedDeliveryText' in data) || (data.estimatedDeliveryText is string && data.estimatedDeliveryText.size() <= 60))
+        && isValidPaymentMethodsList(data.paymentMethods)
+        && (!('paymentQrs' in data) || isValidPaymentQrsList(data.paymentQrs))
+        && (!('bankAccounts' in data) || isValidBankAccountsList(data.bankAccounts))
+        && data.themeColor is string && data.themeColor.size() <= 20
+        && data.accentColor is string && data.accentColor.size() <= 20
+        && data.textColor is string && data.textColor.size() <= 20
+        && data.publicZone is string && data.publicZone.size() <= 100
+        && (!('storeQrUrl' in data) || (data.storeQrUrl is string && data.storeQrUrl.size() <= 65000))
+        && (!('storeQrCaption' in data) || (data.storeQrCaption is string && data.storeQrCaption.size() <= 120))
+        && (!('qrToken' in data) || (data.qrToken is string && data.qrToken.size() <= 60 && data.qrToken.matches('^[a-zA-Z0-9_\\-]*$')))
+        && (!('lastPaymentId' in data) || data.lastPaymentId == null || isValidId(data.lastPaymentId))
+        && (!('inventoryReviewFrequency' in data) || data.inventoryReviewFrequency in ['none', 'biweekly', 'monthly'])
+        && (!('lastInventoryReviewAt' in data) || data.lastInventoryReviewAt == null || data.lastInventoryReviewAt is timestamp)
+        && (!('nextInventoryReviewDueAt' in data) || data.nextInventoryReviewDueAt == null || data.nextInventoryReviewDueAt is timestamp)
+        && (!('ratingAvg' in data) || ((data.ratingAvg is int || data.ratingAvg is float) && data.ratingAvg >= 0 && data.ratingAvg <= 5))
+        && (!('ratingCount' in data) || (data.ratingCount is int && data.ratingCount >= 0 && data.ratingCount <= 1000000))
+        && (!('hasActivePromotions' in data) || data.hasActivePromotions is bool)
+        && (!('searchKeywords' in data) || (data.searchKeywords is string && data.searchKeywords.size() <= 400))
+        && (!('planTier' in data) || data.planTier in ['basic', 'live_plus'])
+        && (!('livePlanActiveUntil' in data) || data.livePlanActiveUntil == null || data.livePlanActiveUntil is timestamp)
+        && (!('isLiveNow' in data) || data.isLiveNow is bool)
+        && (!('liveTitle' in data) || (data.liveTitle is string && data.liveTitle.size() <= 80))
+        && (!('livePlatform' in data) || data.livePlatform in ['tiktok', 'facebook', 'instagram', 'youtube', 'otro'])
+        && (!('liveUrl' in data) || (data.liveUrl is string && data.liveUrl.size() <= 300 && (data.liveUrl == '' || data.liveUrl.matches('^https://.*'))))
+        && (!('liveScheduledFor' in data) || (data.liveScheduledFor is string && data.liveScheduledFor.size() <= 60))
+        && (!('liveHighlightText' in data) || (data.liveHighlightText is string && data.liveHighlightText.size() <= 120))
+        && (!('liveStartedAt' in data) || data.liveStartedAt == null || data.liveStartedAt is timestamp)
+        && (!('activatedAt' in data) || data.activatedAt == null || data.activatedAt is timestamp)
+        && (!('nextPaymentDueAt' in data) || data.nextPaymentDueAt == null || data.nextPaymentDueAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStallContact(data) {
+      return data.keys().hasAll(['stallId', 'ownerId', 'managerName', 'phone', 'address', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['stallId', 'ownerId', 'managerName', 'phone', 'address', 'createdAt', 'updatedAt'])
+        && isValidId(data.stallId)
+        && isValidId(data.ownerId)
+        && data.managerName is string && data.managerName.size() >= 2 && data.managerName.size() <= 100
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 30
+        && data.address is string && data.address.size() >= 4 && data.address.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStallSecurity(data) {
+      return data.keys().hasAll(['stallId', 'ownerId', 'ownerPinHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['stallId', 'ownerId', 'ownerPinHash', 'createdAt', 'updatedAt'])
+        && isValidId(data.stallId)
+        && isValidId(data.ownerId)
+        && data.ownerPinHash is string && data.ownerPinHash.size() >= 10 && data.ownerPinHash.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['stallId', 'ownerId', 'name', 'presentation', 'price', 'imageUrl', 'available', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'stallId', 'ownerId', 'name', 'presentation', 'category', 'variantsText',
+          'price', 'costPrice', 'stock', 'minStock', 'imageUrl', 'available',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.stallId)
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.presentation is string && data.presentation.size() >= 1 && data.presentation.size() <= 80
+        && (!('category' in data) || (data.category is string && data.category.size() <= 60))
+        && (!('variantsText' in data) || (data.variantsText is string && data.variantsText.size() <= 160))
+        && (data.price is int || data.price is float) && data.price > 0 && data.price <= 100000
+        && (!('costPrice' in data) || ((data.costPrice is int || data.costPrice is float) && data.costPrice >= 0 && data.costPrice <= 100000))
+        && (!('stock' in data) || (data.stock is int && data.stock >= 0 && data.stock <= 1000000))
+        && (!('minStock' in data) || (data.minStock is int && data.minStock >= 0 && data.minStock <= 100000))
+        && data.imageUrl is string && data.imageUrl.size() <= 65000
+        && data.available is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMember(data) {
+      return data.keys().hasAll(['stallId', 'ownerId', 'name', 'role', 'pinHash', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['stallId', 'ownerId', 'name', 'role', 'pinHash', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.stallId)
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.role in ['gerente', 'cajero', 'bodega', 'repartidor']
+        && data.pinHash is string && data.pinHash.size() >= 10 && data.pinHash.size() <= 120
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCashClosing(data) {
+      return data.keys().hasAll([
+          'stallId', 'ownerId', 'periodType', 'periodLabel', 'openingCash',
+          'appSales', 'walkInSales', 'totalSales', 'expensesTotal', 'expectedCash',
+          'countedCash', 'difference', 'netBalance', 'ordersCount', 'closedByName',
+          'closedByRole', 'notes', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'stallId', 'ownerId', 'periodType', 'periodLabel', 'openingCash',
+          'appSales', 'walkInSales', 'totalSales', 'expensesTotal', 'expectedCash',
+          'countedCash', 'difference', 'netBalance', 'ordersCount', 'closedByName',
+          'closedByRole', 'notes', 'createdAt'
+        ])
+        && isValidId(data.stallId)
+        && isValidId(data.ownerId)
+        && data.periodType in ['daily', 'biweekly', 'monthly']
+        && data.periodLabel is string && data.periodLabel.size() >= 2 && data.periodLabel.size() <= 100
+        && (data.openingCash is int || data.openingCash is float) && data.openingCash >= 0 && data.openingCash <= 1000000
+        && (data.appSales is int || data.appSales is float) && data.appSales >= 0 && data.appSales <= 10000000
+        && (data.walkInSales is int || data.walkInSales is float) && data.walkInSales >= 0 && data.walkInSales <= 10000000
+        && (data.totalSales is int || data.totalSales is float) && data.totalSales >= 0 && data.totalSales <= 10000000
+        && (data.expensesTotal is int || data.expensesTotal is float) && data.expensesTotal >= 0 && data.expensesTotal <= 10000000
+        && (data.expectedCash is int || data.expectedCash is float) && data.expectedCash >= -10000000 && data.expectedCash <= 10000000
+        && (data.countedCash is int || data.countedCash is float) && data.countedCash >= 0 && data.countedCash <= 10000000
+        && (data.difference is int || data.difference is float) && data.difference >= -10000000 && data.difference <= 10000000
+        && (data.netBalance is int || data.netBalance is float) && data.netBalance >= -10000000 && data.netBalance <= 10000000
+        && data.ordersCount is int && data.ordersCount >= 0 && data.ordersCount <= 100000
+        && data.closedByName is string && data.closedByName.size() >= 1 && data.closedByName.size() <= 100
+        && data.closedByRole is string && data.closedByRole.size() >= 1 && data.closedByRole.size() <= 40
+        && data.notes is string && data.notes.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStallExpense(data) {
+      return data.keys().hasAll(['stallId', 'ownerId', 'concept', 'category', 'amount', 'expenseDate', 'createdAt'])
+        && data.keys().hasOnly(['stallId', 'ownerId', 'concept', 'category', 'amount', 'expenseDate', 'createdAt'])
+        && isValidId(data.stallId)
+        && isValidId(data.ownerId)
+        && data.concept is string && data.concept.size() >= 2 && data.concept.size() <= 120
+        && data.category in ['mercaderia', 'personal', 'operacion', 'otro']
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000
+        && data.expenseDate is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOrderItems(items) {
+      return items is list
+        && items.size() >= 1
+        && items.size() <= 30
+        && items[0] is map
+        && items[0].keys().hasAll(['productId', 'name', 'presentation', 'price', 'quantity'])
+        && items[0].keys().hasOnly(['productId', 'name', 'presentation', 'variant', 'price', 'quantity'])
+        && items[0].productId is string && items[0].productId.size() <= 128
+        && items[0].name is string && items[0].name.size() <= 100
+        && items[0].presentation is string && items[0].presentation.size() <= 80
+        && (!('variant' in items[0]) || (items[0].variant is string && items[0].variant.size() <= 60))
+        && (items[0].price is int || items[0].price is float) && items[0].price > 0
+        && items[0].quantity is int && items[0].quantity >= 1 && items[0].quantity <= 500;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'stallId', 'stallName', 'stallOwnerId', 'customerId', 'customerName',
+          'customerPhone', 'deliveryAddress', 'paymentMethod', 'notes', 'items',
+          'subtotal', 'deliveryFee', 'total', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'stallId', 'stallName', 'stallOwnerId', 'customerId', 'customerName',
+          'customerPhone', 'deliveryAddress', 'paymentMethod', 'notes', 'items',
+          'subtotal', 'deliveryFee', 'total', 'status', 'fulfillmentType',
+          'paymentReceiptUrl', 'paymentReference', 'paymentProofStatus',
+          'paymentRejectionReason', 'inventoryDeducted', 'cancelReason',
+          'cancelledByRole', 'hasReview', 'couponCode', 'discountAmount',
+          'promotionTitle', 'customerLat', 'customerLng',
+          'driverLat', 'driverLng', 'driverHeading', 'driverName', 'etaMinutes',
+          'etaText', 'distanceText', 'trackingActive', 'locationUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.stallId)
+        && data.stallName is string && data.stallName.size() >= 1 && data.stallName.size() <= 100
+        && isValidId(data.stallOwnerId)
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 30
+        && data.deliveryAddress is string && data.deliveryAddress.size() >= 4 && data.deliveryAddress.size() <= 240
+        && data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 60
+        && data.notes is string && data.notes.size() <= 300
+        && isValidOrderItems(data.items)
+        && (data.subtotal is int || data.subtotal is float) && data.subtotal >= 0
+        && (data.deliveryFee is int || data.deliveryFee is float) && data.deliveryFee >= 0
+        && (data.total is int || data.total is float) && data.total >= 0
+        && data.status in ['nueva', 'preparando', 'en_camino', 'entregada', 'cancelada']
+        && (!('fulfillmentType' in data) || data.fulfillmentType in ['delivery', 'pickup'])
+        && (!('paymentReceiptUrl' in data) || (data.paymentReceiptUrl is string && data.paymentReceiptUrl.size() <= 65000))
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 80))
+        && (!('paymentProofStatus' in data) || data.paymentProofStatus in ['none', 'pending', 'approved', 'rejected'])
+        && (!('paymentRejectionReason' in data) || (data.paymentRejectionReason is string && data.paymentRejectionReason.size() <= 200))
+        && (!('inventoryDeducted' in data) || data.inventoryDeducted is bool)
+        && (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 200))
+        && (!('cancelledByRole' in data) || data.cancelledByRole in ['cliente', 'negocio'])
+        && (!('hasReview' in data) || data.hasReview is bool)
+        && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 40))
+        && (!('discountAmount' in data) || ((data.discountAmount is int || data.discountAmount is float) && data.discountAmount >= 0 && data.discountAmount <= 100000))
+        && (!('promotionTitle' in data) || (data.promotionTitle is string && data.promotionTitle.size() <= 100))
+        && (!('customerLat' in data) || ((data.customerLat is int || data.customerLat is float) && data.customerLat >= -90 && data.customerLat <= 90))
+        && (!('customerLng' in data) || ((data.customerLng is int || data.customerLng is float) && data.customerLng >= -180 && data.customerLng <= 180))
+        && (!('driverLat' in data) || ((data.driverLat is int || data.driverLat is float) && data.driverLat >= -90 && data.driverLat <= 90))
+        && (!('driverLng' in data) || ((data.driverLng is int || data.driverLng is float) && data.driverLng >= -180 && data.driverLng <= 180))
+        && (!('driverHeading' in data) || ((data.driverHeading is int || data.driverHeading is float) && data.driverHeading >= 0 && data.driverHeading <= 360))
+        && (!('driverName' in data) || (data.driverName is string && data.driverName.size() <= 100))
+        && (!('etaMinutes' in data) || (data.etaMinutes is int && data.etaMinutes >= 0 && data.etaMinutes <= 1440))
+        && (!('etaText' in data) || (data.etaText is string && data.etaText.size() <= 60))
+        && (!('distanceText' in data) || (data.distanceText is string && data.distanceText.size() <= 60))
+        && (!('trackingActive' in data) || data.trackingActive is bool)
+        && (!('locationUpdatedAt' in data) || data.locationUpdatedAt == null || data.locationUpdatedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderMessage(data) {
+      return data.keys().hasAll(['orderId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && data.keys().hasOnly(['orderId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && isValidId(data.orderId)
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.senderRole in ['cliente', 'repartidor']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'stallId', 'stallNumber', 'businessName', 'payerId', 'payerEmail',
+          'businessType', 'amount', 'paymentKind', 'zigiReference', 'receiptUrl',
+          'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'stallId', 'stallNumber', 'businessName', 'payerId', 'payerEmail',
+          'businessType', 'amount', 'paymentKind', 'zigiReference', 'receiptUrl',
+          'receiptHash', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.stallId)
+        && data.stallNumber is int && data.stallNumber >= 1 && data.stallNumber <= 500
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
+        && isValidId(data.payerId)
+        && data.payerEmail is string && data.payerEmail.size() >= 3 && data.payerEmail.size() <= 180
+        && data.businessType in ['ambulante', 'tienda', 'abarroteria', 'distribuidora', 'otro']
+        && (data.amount is int || data.amount is float) && (
+          (data.businessType == 'ambulante' && data.amount >= 20)
+          || (data.businessType != 'ambulante' && data.amount >= 150)
+        ) && data.amount <= 10000
+        && data.paymentKind in ['initial_rental', 'monthly_renewal']
+        && data.zigiReference is string && data.zigiReference.size() >= 2 && data.zigiReference.size() <= 80
+        && data.receiptUrl is string && data.receiptUrl.size() <= 65000
+        && (!('receiptHash' in data) || (data.receiptHash is string && data.receiptHash.size() <= 80))
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.adminNote is string && data.adminNote.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsedReceipt(data) {
+      return data.keys().hasAll(['receiptKey', 'kind', 'payerId', 'stallId', 'paymentId', 'createdAt'])
+        && data.keys().hasOnly(['receiptKey', 'kind', 'payerId', 'stallId', 'paymentId', 'createdAt'])
+        && isValidId(data.receiptKey)
+        && data.kind in ['reference', 'image_hash']
+        && isValidId(data.payerId)
+        && isValidId(data.stallId)
+        && isValidId(data.paymentId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStallReview(data) {
+      return data.keys().hasAll(['stallId', 'orderId', 'customerId', 'customerName', 'rating', 'comment', 'createdAt'])
+        && data.keys().hasOnly(['stallId', 'orderId', 'customerId', 'customerName', 'rating', 'comment', 'createdAt'])
+        && isValidId(data.stallId)
+        && isValidId(data.orderId)
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStallPromotion(data) {
+      return data.keys().hasAll([
+          'stallId', 'ownerId', 'kind', 'title', 'description', 'code',
+          'discountType', 'discountValue', 'minOrderAmount', 'active',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'stallId', 'ownerId', 'kind', 'title', 'description', 'code',
+          'discountType', 'discountValue', 'minOrderAmount', 'bundlePrice',
+          'active', 'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.stallId)
+        && isValidId(data.ownerId)
+        && data.kind in ['coupon', 'combo', 'promo']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.description is string && data.description.size() <= 200
+        && data.code is string && data.code.size() <= 32
+        && data.discountType in ['percent', 'fixed']
+        && (data.discountValue is int || data.discountValue is float) && data.discountValue >= 0 && data.discountValue <= 100000
+        && (data.discountType != 'percent' || data.discountValue <= 95)
+        && (data.minOrderAmount is int || data.minOrderAmount is float) && data.minOrderAmount >= 0 && data.minOrderAmount <= 100000
+        && (!('bundlePrice' in data) || ((data.bundlePrice is int || data.bundlePrice is float) && data.bundlePrice >= 0 && data.bundlePrice <= 100000))
+        && data.active is bool
+        && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStallAuditLog(data) {
+      return data.keys().hasAll(['stallId', 'ownerId', 'actorName', 'actorRole', 'action', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['stallId', 'ownerId', 'actorName', 'actorRole', 'action', 'summary', 'createdAt'])
+        && isValidId(data.stallId)
+        && isValidId(data.ownerId)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 60
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['userId', 'userName', 'userEmail', 'subject', 'message', 'status', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'userEmail', 'subject', 'message', 'status', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 180
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1000
+        && data.status in ['abierto', 'en_proceso', 'resuelto']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLivePlanRequest(data) {
+      return data.keys().hasAll([
+          'stallId', 'stallNumber', 'businessName', 'ownerId', 'ownerEmail',
+          'planId', 'planLabel', 'amount', 'durationDays', 'zigiReference',
+          'receiptUrl', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'stallId', 'stallNumber', 'businessName', 'ownerId', 'ownerEmail',
+          'planId', 'planLabel', 'amount', 'durationDays', 'zigiReference',
+          'receiptUrl', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.stallId)
+        && data.stallNumber is int && data.stallNumber >= 1 && data.stallNumber <= 500
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
+        && isValidId(data.ownerId)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 180
+        && data.planId in ['live_micro_pass_7d', 'live_micro_monthly', 'live_pass_24h', 'live_pass_weekend', 'live_plus_monthly']
+        && data.planLabel is string && data.planLabel.size() >= 2 && data.planLabel.size() <= 80
+        && (data.amount is int || data.amount is float) && data.amount >= 1 && data.amount <= 10000
+        && data.durationDays is int && data.durationDays in [1, 3, 7, 30]
+        && data.zigiReference is string && data.zigiReference.size() >= 2 && data.zigiReference.size() <= 80
+        && data.receiptUrl is string && data.receiptUrl.size() <= 65000
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.adminNote is string && data.adminNote.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveReport(data) {
+      return data.keys().hasAll([
+          'stallId', 'stallNumber', 'businessName', 'liveUrl',
+          'reporterId', 'reporterEmail', 'reason', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'stallId', 'stallNumber', 'businessName', 'liveUrl',
+          'reporterId', 'reporterEmail', 'reason', 'status', 'createdAt'
+        ])
+        && isValidId(data.stallId)
+        && data.stallNumber is int && data.stallNumber >= 1 && data.stallNumber <= 500
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
+        && data.liveUrl is string && data.liveUrl.size() <= 300
+        && isValidId(data.reporterId)
+        && data.reporterEmail is string && data.reporterEmail.size() >= 3 && data.reporterEmail.size() <= 180
+        && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 400
+        && data.status in ['pending', 'reviewed']
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isEmailVerified()
+        && isValidUser(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == userId
+        && incoming().role == 'user'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isEmailVerified()
+        && isValidUser(incoming())
+        && (
+          isAdmin() || (
+            request.auth.uid == userId
+            && incoming().uid == existing().uid
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'phone', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. Admins
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isAdmin() && isValidAdmin(incoming());
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 3. Stalls (Marketplace grid - no PII stored directly on this doc)
+    match /stalls/{stallId} {
+      allow get: if isValidId(stallId) && isSignedIn() && (existing().isPublicListing == true || isAdmin());
+      allow list: if isSignedIn() && (existing().isPublicListing == true || isAdmin());
+
+      allow create: if isValidId(stallId)
+        && isAdmin()
+        && isValidStall(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(stallId)
+        && isEmailVerified()
+        && isValidStall(incoming())
+        && incoming().stallNumber == existing().stallNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Admin full management (approving rentals, renewing dates, suspending/reactivating)
+          isAdmin()
+          ||
+          // Action A: Merchant claims an available stall upon verified Zigi payment (auto-release)
+          (
+            existing().occupancyStatus == 'available'
+            && existing().ownerId == ''
+            && incoming().occupancyStatus == 'occupied'
+            && incoming().subscriptionStatus == 'active'
+            && incoming().ownerId == request.auth.uid
+            && incoming().isOpen == true
+            && incoming().activatedAt == request.time
+            && incoming().nextPaymentDueAt is timestamp
+            && incoming().businessName.size() >= 2
+            && 'lastPaymentId' in incoming()
+            && isValidId(incoming().lastPaymentId)
+            && existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId))
+            && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.payerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.stallId == stallId
+            && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.status == 'approved'
+            && incoming().businessType in ['ambulante', 'tienda', 'abarroteria', 'distribuidora', 'otro']
+            && (
+              (
+                incoming().businessType == 'ambulante'
+                && incoming().monthlyFee >= 75 && incoming().monthlyFee <= 300
+                && (
+                  (
+                    incoming().nextPaymentDueAt >= request.time + duration.value(6, 'd')
+                    && incoming().nextPaymentDueAt <= request.time + duration.value(10, 'd')
+                    && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount >= 20
+                  )
+                  || (
+                    incoming().nextPaymentDueAt >= request.time + duration.value(25, 'd')
+                    && incoming().nextPaymentDueAt <= request.time + duration.value(35, 'd')
+                    && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount >= 50
+                  )
+                )
+              )
+              || (
+                incoming().businessType == 'otro'
+                && incoming().monthlyFee >= 150 && incoming().monthlyFee <= 1400
+                && incoming().nextPaymentDueAt >= request.time + duration.value(25, 'd')
+                && incoming().nextPaymentDueAt <= request.time + duration.value(35, 'd')
+                && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount >= incoming().monthlyFee
+              )
+              || (
+                incoming().businessType in ['tienda', 'abarroteria', 'distribuidora']
+                && incoming().monthlyFee >= 300
+                && incoming().nextPaymentDueAt >= request.time + duration.value(25, 'd')
+                && incoming().nextPaymentDueAt <= request.time + duration.value(35, 'd')
+                && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount >= incoming().monthlyFee
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'occupancyStatus', 'subscriptionStatus', 'ownerId', 'businessName',
+              'businessType', 'customCategory', 'monthlyFee', 'publicZone',
+              'storeQrUrl', 'storeQrCaption', 'qrToken',
+              'isOpen', 'lastPaymentId', 'activatedAt', 'nextPaymentDueAt', 'updatedAt'
+            ])
+          )
+          ||
+          // Action B: Stall owner updates store settings & inventory review schedule (only when occupied)
+          (
+            existing().occupancyStatus == 'occupied'
+            && existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().occupancyStatus == existing().occupancyStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'businessName', 'customCategory', 'logoUrl', 'isOpen', 'scheduleText',
+              'deliveryType', 'deliveryFee', 'deliveryWorkersCount', 'allowPickup',
+              'minOrderAmount', 'coverageZones', 'estimatedDeliveryText',
+              'paymentMethods', 'paymentQrs', 'bankAccounts', 'themeColor',
+              'accentColor', 'textColor', 'publicZone', 'storeQrUrl',
+              'storeQrCaption', 'qrToken', 'inventoryReviewFrequency',
+              'lastInventoryReviewAt', 'nextInventoryReviewDueAt',
+              'hasActivePromotions', 'searchKeywords', 'updatedAt'
+            ])
+          )
+          ||
+          // Action C: Stall owner syncs overdue stall to suspended (>3 days past due)
+          (
+            existing().occupancyStatus == 'occupied'
+            && existing().ownerId == request.auth.uid
+            && existing().nextPaymentDueAt != null
+            && request.time > existing().nextPaymentDueAt + duration.value(3, 'd')
+            && incoming().subscriptionStatus == 'suspended'
+            && incoming().isOpen == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'subscriptionStatus', 'isOpen', 'updatedAt'
+            ])
+          )
+          ||
+          // Action D: Stall owner completes verified monthly Zigi renewal (auto-reactivate +30d)
+          (
+            existing().occupancyStatus == 'occupied'
+            && existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().occupancyStatus == 'occupied'
+            && incoming().subscriptionStatus == 'active'
+            && incoming().isOpen == true
+            && incoming().nextPaymentDueAt is timestamp
+            && 'lastPaymentId' in incoming()
+            && isValidId(incoming().lastPaymentId)
+            && existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId))
+            && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.payerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.stallId == stallId
+            && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.paymentKind == 'monthly_renewal'
+            && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.status == 'approved'
+            && (
+              (
+                existing().businessType == 'ambulante'
+                && (
+                  (
+                    incoming().nextPaymentDueAt >= request.time + duration.value(6, 'd')
+                    && incoming().nextPaymentDueAt <= (
+                      existing().nextPaymentDueAt != null && existing().nextPaymentDueAt > request.time
+                        ? existing().nextPaymentDueAt
+                        : request.time
+                    ) + duration.value(10, 'd')
+                    && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount >= 20
+                  )
+                  || (
+                    incoming().nextPaymentDueAt >= request.time + duration.value(25, 'd')
+                    && incoming().nextPaymentDueAt <= (
+                      existing().nextPaymentDueAt != null && existing().nextPaymentDueAt > request.time
+                        ? existing().nextPaymentDueAt
+                        : request.time
+                    ) + duration.value(35, 'd')
+                    && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount >= 50
+                  )
+                )
+              )
+              || (
+                incoming().nextPaymentDueAt >= request.time + duration.value(25, 'd')
+                && incoming().nextPaymentDueAt <= (
+                  existing().nextPaymentDueAt != null && existing().nextPaymentDueAt > request.time
+                    ? existing().nextPaymentDueAt
+                    : request.time
+                ) + duration.value(35, 'd')
+                && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount >= existing().monthlyFee
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'subscriptionStatus', 'isOpen', 'nextPaymentDueAt', 'lastPaymentId', 'updatedAt'
+            ])
+          )
+          ||
+          // Action E: Verified customer updates stall rating aggregate when submitting a review
+          (
+            existing().occupancyStatus == 'occupied'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ratingAvg', 'ratingCount', 'updatedAt'
+            ])
+            && incoming().ratingCount is int
+            && (
+              (!('ratingCount' in existing()) && incoming().ratingCount == 1)
+              || (('ratingCount' in existing()) && incoming().ratingCount == existing().ratingCount + 1)
+            )
+            && incoming().ratingAvg >= 1
+            && incoming().ratingAvg <= 5
+          )
+          ||
+          // Action F: Stall owner updates Live stream controls (only with active Live plan, or turning live off)
+          (
+            existing().occupancyStatus == 'occupied'
+            && existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().occupancyStatus == existing().occupancyStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isLiveNow', 'liveTitle', 'livePlatform', 'liveUrl',
+              'liveScheduledFor', 'liveHighlightText', 'liveStartedAt', 'updatedAt'
+            ])
+            && (
+              (
+                'livePlanActiveUntil' in existing()
+                && existing().livePlanActiveUntil is timestamp
+                && existing().livePlanActiveUntil > request.time
+              )
+              || (
+                incoming().isLiveNow == false
+                && incoming().diff(existing()).affectedKeys().hasOnly(['isLiveNow', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(stallId) && isAdmin();
+
+      // 3a. Private Contact (Owner + Admin for rental billing) & Security PIN (Owner ONLY)
+      match /private/{docId} {
+        allow get: if isValidId(stallId)
+          && isValidId(docId)
+          && isSignedIn()
+          && (
+            isStallOwner(stallId)
+            || (docId == 'contact' && isAdmin())
+          );
+        allow list: if isValidId(stallId)
+          && isSignedIn()
+          && isStallOwner(stallId);
+        allow create: if isValidId(stallId)
+          && isValidId(docId)
+          && isEmailVerified()
+          && incoming().stallId == stallId
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/stalls/$(stallId))
+          && (
+            (docId == 'contact' && isValidStallContact(incoming()))
+            || (docId == 'security' && isValidStallSecurity(incoming()) && isStallOwner(stallId))
+          );
+        allow update: if isValidId(stallId)
+          && isValidId(docId)
+          && isEmailVerified()
+          && incoming().stallId == existing().stallId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().ownerId == request.auth.uid
+          && (
+            (
+              docId == 'contact'
+              && isValidStallContact(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['managerName', 'phone', 'address', 'updatedAt'])
+            )
+            || (
+              docId == 'security'
+              && isValidStallSecurity(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['ownerPinHash', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(stallId) && isValidId(docId) && isEmailVerified() && (docId == 'contact' && isAdmin());
+      }
+
+      // 3b. Products Subcollection (Active storefront read; Owner-only management)
+      match /products/{productId} {
+        allow get: if isValidId(stallId)
+          && isValidId(productId)
+          && isSignedIn()
+          && (
+            isStallOwner(stallId)
+            || isStallCurrentlyActive(getStall(stallId))
+          );
+        allow list: if isValidId(stallId)
+          && isSignedIn()
+          && (
+            isStallOwner(stallId)
+            || isStallCurrentlyActive(getStall(stallId))
+          );
+        allow create: if isValidId(stallId)
+          && isValidId(productId)
+          && isEmailVerified()
+          && isValidProduct(incoming())
+          && incoming().stallId == stallId
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isStallOwner(stallId)
+            || getAfter(/databases/$(database)/documents/stalls/$(stallId)).data.ownerId == request.auth.uid
+          );
+        allow update: if isValidId(stallId)
+          && isValidId(productId)
+          && isEmailVerified()
+          && isValidProduct(incoming())
+          && incoming().stallId == existing().stallId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isStallOwner(stallId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'presentation', 'category', 'variantsText', 'price',
+            'costPrice', 'stock', 'minStock', 'imageUrl', 'available', 'updatedAt'
+          ]);
+        allow delete: if isValidId(stallId)
+          && isValidId(productId)
+          && isEmailVerified()
+          && isStallOwner(stallId);
+      }
+
+      // 3c. Staff & Roles Subcollection (STRICTLY Owner only)
+      match /staff/{staffId} {
+        allow get: if isValidId(stallId) && isValidId(staffId) && isSignedIn() && isStallOwner(stallId);
+        allow list: if isValidId(stallId) && isSignedIn() && isStallOwner(stallId);
+        allow create: if isValidId(stallId)
+          && isValidId(staffId)
+          && isEmailVerified()
+          && isValidStaffMember(incoming())
+          && incoming().stallId == stallId
+          && isStallOwner(stallId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(stallId)
+          && isValidId(staffId)
+          && isEmailVerified()
+          && isValidStaffMember(incoming())
+          && incoming().stallId == existing().stallId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isStallOwner(stallId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'pinHash', 'active', 'updatedAt']);
+        allow delete: if isValidId(stallId) && isValidId(staffId) && isEmailVerified() && isStallOwner(stallId);
+      }
+
+      // 3d. Cash Closings Subcollection (STRICTLY Owner only - commercial privacy)
+      match /cashClosings/{closingId} {
+        allow get: if isValidId(stallId) && isValidId(closingId) && isSignedIn() && isStallOwner(stallId);
+        allow list: if isValidId(stallId) && isSignedIn() && isStallOwner(stallId);
+        allow create: if isValidId(stallId)
+          && isValidId(closingId)
+          && isEmailVerified()
+          && isValidCashClosing(incoming())
+          && incoming().stallId == stallId
+          && isStallOwner(stallId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(stallId) && isValidId(closingId) && isEmailVerified() && isStallOwner(stallId);
+      }
+
+      // 3e. Business Expenses Subcollection (STRICTLY Owner only - commercial privacy)
+      match /expenses/{expenseId} {
+        allow get: if isValidId(stallId) && isValidId(expenseId) && isSignedIn() && isStallOwner(stallId);
+        allow list: if isValidId(stallId) && isSignedIn() && isStallOwner(stallId);
+        allow create: if isValidId(stallId)
+          && isValidId(expenseId)
+          && isEmailVerified()
+          && isValidStallExpense(incoming())
+          && incoming().stallId == stallId
+          && isStallOwner(stallId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(stallId) && isValidId(expenseId) && isEmailVerified() && isStallOwner(stallId);
+      }
+
+      // 3f. Customer Ratings & Reviews Subcollection (1 review per delivered order)
+      match /reviews/{reviewId} {
+        allow get: if isValidId(stallId) && isValidId(reviewId) && isSignedIn();
+        allow list: if isValidId(stallId) && isSignedIn();
+        allow create: if isValidId(stallId)
+          && isValidId(reviewId)
+          && isEmailVerified()
+          && isValidStallReview(incoming())
+          && incoming().stallId == stallId
+          && incoming().orderId == reviewId
+          && incoming().customerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/orders/$(reviewId))
+          && getOrder(reviewId).customerId == request.auth.uid
+          && getOrder(reviewId).stallId == stallId
+          && getOrder(reviewId).status == 'entregada'
+          && (!('hasReview' in getOrder(reviewId)) || getOrder(reviewId).hasReview == false)
+          && getAfter(/databases/$(database)/documents/orders/$(reviewId)).data.hasReview == true;
+        allow update: if false;
+        allow delete: if isValidId(stallId) && isValidId(reviewId) && isAdmin();
+      }
+
+      // 3g. Promotions, Combos & Coupons Subcollection (Active read; Owner-only management)
+      match /promotions/{promoId} {
+        allow get: if isValidId(stallId)
+          && isValidId(promoId)
+          && isSignedIn()
+          && (
+            isStallOwner(stallId)
+            || isStallCurrentlyActive(getStall(stallId))
+          );
+        allow list: if isValidId(stallId)
+          && isSignedIn()
+          && (
+            isStallOwner(stallId)
+            || isStallCurrentlyActive(getStall(stallId))
+          );
+        allow create: if isValidId(stallId)
+          && isValidId(promoId)
+          && isEmailVerified()
+          && isValidStallPromotion(incoming())
+          && incoming().stallId == stallId
+          && isStallOwner(stallId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(stallId)
+          && isValidId(promoId)
+          && isEmailVerified()
+          && isValidStallPromotion(incoming())
+          && incoming().stallId == existing().stallId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isStallOwner(stallId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind', 'title', 'description', 'code', 'discountType',
+            'discountValue', 'minOrderAmount', 'bundlePrice', 'active',
+            'expiresAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(stallId)
+          && isValidId(promoId)
+          && isEmailVerified()
+          && isStallOwner(stallId);
+      }
+
+      // 3h. Immutable Internal Audit Log Subcollection (STRICTLY Owner only)
+      match /auditLogs/{logId} {
+        allow get: if isValidId(stallId)
+          && isValidId(logId)
+          && isSignedIn()
+          && isStallOwner(stallId);
+        allow list: if isValidId(stallId)
+          && isSignedIn()
+          && isStallOwner(stallId);
+        allow create: if isValidId(stallId)
+          && isValidId(logId)
+          && isEmailVerified()
+          && isValidStallAuditLog(incoming())
+          && incoming().stallId == stallId
+          && isStallOwner(stallId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // 4. Customer Orders (STRICTLY Customer and Stall Owner only)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId)
+        && isSignedIn()
+        && (existing().customerId == request.auth.uid || existing().stallOwnerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().customerId == request.auth.uid || existing().stallOwnerId == request.auth.uid);
+
+      allow create: if isValidId(orderId)
+        && isEmailVerified()
+        && isValidOrder(incoming())
+        && incoming().customerId == request.auth.uid
+        && incoming().status == 'nueva'
+        && (!('inventoryDeducted' in incoming()) || incoming().inventoryDeducted == false)
+        && (!('paymentProofStatus' in incoming()) || incoming().paymentProofStatus in ['none', 'pending'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/stalls/$(incoming().stallId))
+        && isStallCurrentlyActive(getStall(incoming().stallId))
+        && getStall(incoming().stallId).ownerId == incoming().stallOwnerId;
+
+      allow update: if isValidId(orderId)
+        && isEmailVerified()
+        && isValidOrder(incoming())
+        && incoming().stallId == existing().stallId
+        && incoming().stallOwnerId == existing().stallOwnerId
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().stallOwnerId == request.auth.uid
+            && existing().status != 'entregada'
+            && existing().status != 'cancelada'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentProofStatus', 'paymentRejectionReason',
+              'inventoryDeducted', 'cancelReason', 'cancelledByRole',
+              'driverName', 'driverLat', 'driverLng', 'driverHeading',
+              'etaMinutes', 'etaText', 'distanceText', 'trackingActive',
+              'locationUpdatedAt', 'updatedAt'
+            ])
+          )
+          || (
+            existing().customerId == request.auth.uid
+            && (
+              (
+                existing().status != 'entregada'
+                && existing().status != 'cancelada'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'customerLat', 'customerLng', 'updatedAt'
+                ])
+              )
+              || (
+                existing().status != 'entregada'
+                && existing().status != 'cancelada'
+                && (!('paymentProofStatus' in existing()) || existing().paymentProofStatus in ['none', 'pending', 'rejected'])
+                && incoming().paymentProofStatus == 'pending'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'paymentReceiptUrl', 'paymentReference', 'paymentProofStatus',
+                  'paymentRejectionReason', 'updatedAt'
+                ])
+              )
+              || (
+                existing().status == 'nueva'
+                && incoming().status == 'cancelada'
+                && incoming().cancelledByRole == 'cliente'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'cancelReason', 'cancelledByRole', 'updatedAt'
+                ])
+              )
+              || (
+                existing().status == 'entregada'
+                && (!('hasReview' in existing()) || existing().hasReview == false)
+                && incoming().hasReview == true
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'hasReview', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+
+      // 4a. Real-time Order Chat Messages (STRICTLY Customer <-> Stall Owner)
+      match /messages/{messageId} {
+        allow get: if isValidId(orderId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && (
+            getOrder(orderId).customerId == request.auth.uid
+            || getOrder(orderId).stallOwnerId == request.auth.uid
+          );
+        allow list: if isValidId(orderId)
+          && isSignedIn()
+          && (
+            getOrder(orderId).customerId == request.auth.uid
+            || getOrder(orderId).stallOwnerId == request.auth.uid
+          );
+        allow create: if isValidId(orderId)
+          && isValidId(messageId)
+          && isEmailVerified()
+          && isValidOrderMessage(incoming())
+          && incoming().orderId == orderId
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/orders/$(orderId))
+          && (
+            (getOrder(orderId).customerId == request.auth.uid && incoming().senderRole == 'cliente')
+            || (getOrder(orderId).stallOwnerId == request.auth.uid && incoming().senderRole == 'repartidor')
+          );
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // 5. Zigi Rental & Renewal Payments
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId)
+        && isSignedIn()
+        && (existing().payerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().payerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(paymentId)
+        && isEmailVerified()
+        && isValidPayment(incoming())
+        && incoming().payerId == request.auth.uid
+        && incoming().receiptUrl.size() >= 50
+        && 'receiptHash' in incoming()
+        && incoming().receiptHash is string
+        && incoming().receiptHash.size() == 64
+        && incoming().receiptHash.matches('^[a-f0-9]{64}$')
+        && incoming().status == 'approved'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/stalls/$(incoming().stallId))
+        && incoming().stallNumber == getStall(incoming().stallId).stallNumber
+        && existsAfter(/databases/$(database)/documents/usedReceipts/$('img_' + incoming().receiptHash))
+        && getAfter(/databases/$(database)/documents/stalls/$(incoming().stallId)).data.occupancyStatus == 'occupied'
+        && getAfter(/databases/$(database)/documents/stalls/$(incoming().stallId)).data.subscriptionStatus == 'active'
+        && getAfter(/databases/$(database)/documents/stalls/$(incoming().stallId)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/stalls/$(incoming().stallId)).data.lastPaymentId == paymentId;
+
+      allow update: if isValidId(paymentId)
+        && isAdmin()
+        && isValidPayment(incoming())
+        && incoming().stallId == existing().stallId
+        && incoming().payerId == existing().payerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // 6. Immutable Used Zigi Receipts Lock Registry (blocks duplicate references & screenshots)
+    match /usedReceipts/{receiptKey} {
+      allow get: if isValidId(receiptKey) && isSignedIn();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(receiptKey)
+        && isEmailVerified()
+        && isValidUsedReceipt(incoming())
+        && incoming().receiptKey == receiptKey
+        && incoming().payerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/payments/$(incoming().paymentId));
+
+      allow update: if false;
+      allow delete: if isValidId(receiptKey) && isAdmin();
+    }
+
+    // 7. Support Tickets (User submits & reads own; Admin manages all)
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId)
+        && isSignedIn()
+        && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(ticketId)
+        && isEmailVerified()
+        && isValidSupportTicket(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'abierto'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(ticketId)
+        && isAdmin()
+        && isValidSupportTicket(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    // 8. Paid Live Plan Requests (Owner creates & reads own; Admin approves/rejects)
+    match /livePlanRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && isSignedIn()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId)
+        && isEmailVerified()
+        && isValidLivePlanRequest(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().receiptUrl.size() >= 50
+        && exists(/databases/$(database)/documents/stalls/$(incoming().stallId))
+        && getStall(incoming().stallId).ownerId == request.auth.uid
+        && getStall(incoming().stallId).occupancyStatus == 'occupied'
+        && incoming().stallNumber == getStall(incoming().stallId).stallNumber
+        && (
+          !(incoming().planId in ['live_micro_pass_7d', 'live_micro_monthly'])
+          || getStall(incoming().stallId).businessType == 'ambulante'
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidLivePlanRequest(incoming())
+        && incoming().stallId == existing().stallId
+        && incoming().ownerId == existing().ownerId
+        && incoming().planId == existing().planId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // 9. Live Stream Reports (Any verified user can report; Admin reviews)
+    match /liveReports/{reportId} {
+      allow get: if isValidId(reportId)
+        && isSignedIn()
+        && (existing().reporterId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().reporterId == request.auth.uid || isAdmin());
+      allow create: if isValidId(reportId)
+        && isEmailVerified()
+        && isValidLiveReport(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/stalls/$(incoming().stallId))
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidLiveReport(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().stallId == existing().stallId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+  }
+}
