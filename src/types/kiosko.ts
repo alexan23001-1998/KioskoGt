@@ -162,8 +162,22 @@ export interface StallStaffMember {
   stallId: string;
   ownerId: string;
   name: string;
+  email?: string;
   role: StaffRole;
   pinHash: string;
+  active: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface StaffAssignment {
+  id: string;
+  stallId: string;
+  ownerId: string;
+  staffId: string;
+  name: string;
+  email: string;
+  role: StaffRole;
   active: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -770,4 +784,19 @@ export function getStallQrShareUrl(stall: Pick<Stall, 'id' | 'qrToken'>): string
   return typeof window !== 'undefined' ? `${window.location.origin}${path}` : path;
 }
 
+export function normalizeStaffEmail(email?: string): string {
+  return (email || '').trim().toLowerCase().slice(0, 80);
+}
 
+export function isValidGmailAddress(email: string): boolean {
+  const normalized = normalizeStaffEmail(email);
+  return /^[a-z0-9._%+\-]+@gmail\.com$/.test(normalized) && normalized.length <= 80;
+}
+
+export function staffEmailToKey(email: string): string {
+  return normalizeStaffEmail(email).replace(/[^a-z0-9]/g, '_');
+}
+
+export function getStaffAssignmentDocId(stallId: string, email: string): string {
+  return `${stallId}__${staffEmailToKey(email)}`;
+}

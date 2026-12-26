@@ -49,6 +49,7 @@ import {
   type OrderStatus,
   type Product,
   type RentableBusinessType,
+  type StaffAssignment,
   type StaffRole,
   type Stall,
   type StallBankAccount,
@@ -68,6 +69,7 @@ import {
   saveOwnerSecurityPin,
   subscribeCashClosings,
   subscribeOwnerOrders,
+  subscribeStallOrders,
   subscribeStallExpenses,
   subscribeStallProducts,
   subscribeStallStaff,
@@ -98,6 +100,7 @@ import { OrderReceiptModal } from './OrderReceiptModal';
 interface TenantPanelProps {
   user: User;
   ownedStalls: Stall[];
+  staffAssignments?: StaffAssignment[];
   initialStallId?: string | null;
   onBack: () => void;
   onPreviewStorefront?: (stall: Stall) => void;
@@ -155,6 +158,7 @@ const ALL_TABS: TenantTabId[] = [
 export const TenantPanel: React.FC<TenantPanelProps> = ({
   user,
   ownedStalls,
+  staffAssignments = [],
   initialStallId,
   onBack,
   onPreviewStorefront,
@@ -178,6 +182,22 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
       null,
     [ownedStalls, selectedStallId]
   );
+
+  const isActualStallOwner = Boolean(
+    selectedStall && selectedStall.ownerId === user.uid
+  );
+
+  const matchedStaffAssignment = useMemo(() => {
+    if (!selectedStall || isActualStallOwner) return null;
+    return (
+      staffAssignments.find(
+        (a) =>
+          a.active &&
+          a.stallId === selectedStall.id &&
+          a.ownerId === selectedStall.ownerId
+      ) || null
+    );
+  }, [selectedStall, isActualStallOwner, staffAssignments]);
 
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -278,6 +298,12 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
     setAccentColor(selectedStall.accentColor || '#124E3F');
     setTextColor(selectedStall.textColor || '#111815');
 
+    if (!isActualStallOwner) {
+      setPrivateContact(null);
+      setSecurityConfig(null);
+      return;
+    }
+
     let cancelled = false;
 
     void getStallPrivateContact(selectedStall.id)
@@ -322,43 +348,101 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedStall?.id]);
+  }, [selectedStall?.id, isActualStallOwner]);
 
-  // Reset operator lock when switching stalls
+  // Reset operator lock when switching stalls or applying Gmail staff role
   useEffect(() => {
     setIsPinLocked(false);
     setPinInput('');
     setPinError(null);
-    setActiveOperator({
-      mode: 'owner',
-      name: user.displayName || 'Dueño',
-    });
-  }, [selectedStall?.id, user.displayName]);
+    if (!isActualStallOwner && matchedStaffAssignment) {
+      setActiveOperator({
+        mode: 'staff',
+        staff: {
+          id: matchedStaffAssignment.staffId,
+          stallId: matchedStaffAssignment.stallId,
+          ownerId: matchedStaffAssignment.ownerId,
+          name: matchedStaffAssignment.name,
+          email: matchedStaffAssignment.email,
+          role: matchedStaffAssignment.role,
+          pinHash: '',
+          active: true,
+        },
+      });
+    } else if (isActualStallOwner) {
+      setActiveOperator({
+        mode: 'owner',
+        name: user.displayName || 'Dueño',
+      });
+    } else {
+      setIsPinLocked(true);
+    }
+  }, [
+    selectedStall?.id,
+    isActualStallOwner,
+    matchedStaffAssignment?.staffId,
+    matchedStaffAssignment?.role,
+    matchedStaffAssignment?.name,
+    user.displayName,
+  ]);
 
   useEffect(() => {
     if (!selectedStall) return;
     const unsubProducts = subscribeStallProducts(selectedStall.id, setProducts);
-    const unsubStaff = subscribeStallStaff(selectedStall.id, setStaffList);
-    const unsubClosings = subscribeCashClosings(
-      selectedStall.id,
-      setClosings
-    );
-    const unsubExpenses = subscribeStallExpenses(
-      selectedStall.id,
-      setExpenses
-    );
+
+    let unsubStaff = () => {};
+    let unsubExpenses = () => {};
+    let unsubClosings = () => {};
+
+    if (isActualStallOwner) {
+      unsubStaff = subscribeStallStaff(selectedStall.id, setStaffList);
+      unsubExpenses = subscribeStallExpenses(selectedStall.id, setExpenses);
+      unsubClosings = subscribeCashClosings(selectedStall.id, setClosings);
+    } else {
+      setStaffList([]);
+      setExpenses([]);
+      if (
+        matchedStaffAssignment &&
+        (matchedStaffAssignment.role === 'gerente' ||
+          matchedStaffAssignment.role === 'cajero')
+      ) {
+        unsubClosings = subscribeCashClosings(selectedStall.id, setClosings);
+      } else {
+        setClosings([]);
+      }
+    }
+
     return () => {
       unsubProducts();
       unsubStaff();
       unsubClosings();
       unsubExpenses();
     };
-  }, [selectedStall?.id]);
+  }, [selectedStall?.id, isActualStallOwner, matchedStaffAssignment?.role]);
 
   useEffect(() => {
-    const unsub = subscribeOwnerOrders(user.uid, setOrders);
-    return unsub;
-  }, [user.uid]);
+    if (!selectedStall) return;
+    if (isActualStallOwner) {
+      const unsub = subscribeOwnerOrders(user.uid, setOrders);
+      return unsub;
+    }
+    if (
+      matchedStaffAssignment &&
+      (matchedStaffAssignment.role === 'gerente' ||
+        matchedStaffAssignment.role === 'cajero' ||
+        matchedStaffAssignment.role === 'repartidor')
+    ) {
+      const unsub = subscribeStallOrders(selectedStall.id, setOrders);
+      return unsub;
+    }
+    setOrders([]);
+    return undefined;
+  }, [
+    user.uid,
+    selectedStall?.id,
+    isActualStallOwner,
+    matchedStaffAssignment?.role,
+  ]);
 
   const stallOrders = useMemo(
     () =>
@@ -450,7 +534,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
     ? selectedMicroRenewal.durationDays
     : 30;
 
-  const isOwnerMode = activeOperator.mode === 'owner';
+  const isOwnerMode = isActualStallOwner && activeOperator.mode === 'owner';
   const operatorName =
     activeOperator.mode === 'owner'
       ? activeOperator.name
@@ -842,8 +926,9 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
     'w-full min-h-[44px] rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] px-3.5 text-sm font-medium text-[#111815] focus:bg-white focus:border-[#124E3F] focus:outline-none focus:ring-2 focus:ring-[#124E3F]/15 transition';
 
   const canSwitchOperator =
-    Boolean(securityConfig?.ownerPinHash) ||
-    staffList.some((m) => m.active);
+    isActualStallOwner &&
+    (Boolean(securityConfig?.ownerPinHash) ||
+      staffList.some((m) => m.active));
 
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-5">
@@ -864,11 +949,23 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
             onChange={(e) => setSelectedStallId(e.target.value)}
             className="min-h-[44px] rounded-2xl border border-[#124E3F]/15 bg-white px-4 text-sm font-semibold text-[#111815] shadow-xs"
           >
-            {ownedStalls.map((s) => (
-              <option key={s.id} value={s.id}>
-                Casilla #{s.stallNumber} — {s.businessName || 'Pendiente'}
-              </option>
-            ))}
+            {ownedStalls.map((s) => {
+              const staffMatch =
+                s.ownerId !== user.uid
+                  ? staffAssignments.find(
+                      (a) =>
+                        a.active &&
+                        a.stallId === s.id &&
+                        a.ownerId === s.ownerId
+                    )
+                  : undefined;
+              return (
+                <option key={s.id} value={s.id}>
+                  Casilla #{s.stallNumber} — {s.businessName || 'Pendiente'}
+                  {staffMatch ? ` (${STAFF_ROLE_LABELS[staffMatch.role]})` : ''}
+                </option>
+              );
+            })}
           </select>
         )}
       </div>
@@ -944,7 +1041,9 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
               <span className="font-semibold text-[#111815]">
                 {isOwnerMode
                   ? `Modo Dueño (${operatorName}) · Acceso total`
-                  : `Operador activo: ${operatorName} · Rol: ${operatorRoleLabel}`}
+                  : matchedStaffAssignment
+                    ? `Acceso por Gmail: ${operatorName} · Rol: ${operatorRoleLabel}`
+                    : `Operador activo: ${operatorName} · Rol: ${operatorRoleLabel}`}
               </span>
             </div>
 
@@ -1381,7 +1480,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
 
       {selectedStall.occupancyStatus === 'occupied' && !isPinLocked && (
         <>
-          {rentReminderInfo.level !== 'ok' && (
+          {isActualStallOwner && rentReminderInfo.level !== 'ok' && (
             <div
               className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs ${
                 rentReminderInfo.isUrgent
@@ -2082,6 +2181,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
             <StaffAndSecurityTab
               stallId={selectedStall.id}
               ownerId={selectedStall.ownerId || user.uid}
+              ownerEmail={user.email || undefined}
               securityConfig={securityConfig}
               staffList={staffList}
               onSecurityUpdated={setSecurityConfig}

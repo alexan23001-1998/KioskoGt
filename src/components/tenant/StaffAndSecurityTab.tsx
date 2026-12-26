@@ -3,16 +3,19 @@ import {
   Edit3,
   KeyRound,
   Lock,
+  Mail,
   Plus,
   ShieldCheck,
   Trash2,
   UserCheck,
   Users,
 } from 'lucide-react';
-import type {
-  StaffRole,
-  StallSecurityConfig,
-  StallStaffMember,
+import {
+  isValidGmailAddress,
+  normalizeStaffEmail,
+  type StaffRole,
+  type StallSecurityConfig,
+  type StallStaffMember,
 } from '../../types/kiosko';
 import {
   deleteStaffMember,
@@ -38,6 +41,7 @@ export const STAFF_ROLE_DESCRIPTIONS: Record<StaffRole, string> = {
 interface StaffAndSecurityTabProps {
   stallId: string;
   ownerId: string;
+  ownerEmail?: string;
   securityConfig: StallSecurityConfig | null;
   staffList: StallStaffMember[];
   onSecurityUpdated: (cfg: StallSecurityConfig) => void;
@@ -50,6 +54,7 @@ interface StaffAndSecurityTabProps {
 export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
   stallId,
   ownerId,
+  ownerEmail,
   securityConfig,
   staffList,
   onSecurityUpdated,
@@ -71,6 +76,7 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
   // Employee form
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   const [staffName, setStaffName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
   const [staffRole, setStaffRole] = useState<StaffRole>('cajero');
   const [staffPin, setStaffPin] = useState('');
   const [staffActive, setStaffActive] = useState(true);
@@ -120,6 +126,7 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
   const resetStaffForm = () => {
     setEditingStaffId(null);
     setStaffName('');
+    setStaffEmail('');
     setStaffRole('cajero');
     setStaffPin('');
     setStaffActive(true);
@@ -130,6 +137,15 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
     onError('');
     if (staffName.trim().length < 2) {
       onError('Ingresa el nombre del empleado.');
+      return;
+    }
+    const cleanEmail = normalizeStaffEmail(staffEmail);
+    if (cleanEmail && !isValidGmailAddress(cleanEmail)) {
+      onError('Ingresa un correo válido de Gmail (ejemplo: empleado@gmail.com).');
+      return;
+    }
+    if (cleanEmail && ownerEmail && cleanEmail === normalizeStaffEmail(ownerEmail)) {
+      onError('No puedes usar tu propio correo de dueño como empleado.');
       return;
     }
     const existingMember = staffList.find((s) => s.id === editingStaffId);
@@ -153,16 +169,23 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
         ownerId,
         staffId: editingStaffId || undefined,
         name: staffName,
+        email: cleanEmail,
+        previousEmail: existingMember?.email,
+        ownerEmail,
         role: staffRole,
         pinHash,
         active: staffActive,
       });
       onAuditEvent?.(
         editingStaffId ? 'personal_actualizado' : 'personal_creado',
-        `${editingStaffId ? 'Actualizó' : 'Agregó'} al empleado "${staffName.trim()}" (${STAFF_ROLE_LABELS[staffRole]})`
+        `${editingStaffId ? 'Actualizó' : 'Agregó'} al empleado "${staffName.trim()}" (${STAFF_ROLE_LABELS[staffRole]})${cleanEmail ? ` · Gmail: ${cleanEmail}` : ''}`
       );
       resetStaffForm();
-      onFeedback('Personal y rol guardados correctamente.');
+      onFeedback(
+        cleanEmail
+          ? `Empleado guardado. Al entrar con ${cleanEmail} tendrá automáticamente el rol ${STAFF_ROLE_LABELS[staffRole]}.`
+          : 'Personal y rol guardados correctamente.'
+      );
     } catch (err) {
       onError(
         err instanceof Error ? err.message : 'No se pudo guardar el empleado.'
@@ -186,6 +209,9 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
         ownerId,
         staffId: member.id,
         name: member.name,
+        email: member.email,
+        previousEmail: member.email,
+        ownerEmail,
         role: member.role,
         pinHash,
         active: member.active,
@@ -209,6 +235,7 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
   const startEditStaff = (member: StallStaffMember) => {
     setEditingStaffId(member.id);
     setStaffName(member.name);
+    setStaffEmail(member.email || '');
     setStaffRole(member.role);
     setStaffPin('');
     setStaffActive(member.active);
@@ -332,6 +359,26 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
 
           <div>
             <label className="block text-xs font-semibold text-[#124E3F] mb-1">
+              Correo de Gmail del empleado
+            </label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-[#124E3F]/50 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="email"
+                maxLength={80}
+                value={staffEmail}
+                onChange={(e) => setStaffEmail(e.target.value)}
+                placeholder="empleado@gmail.com"
+                className={`${inputClass} pl-9`}
+              />
+            </div>
+            <p className="text-[11px] text-[#111815]/65 mt-1">
+              Al iniciar sesión con este Gmail, entrará directo a la casilla con el rol asignado.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#124E3F] mb-1">
               Rol asignado *
             </label>
             <select
@@ -444,6 +491,19 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
                     <p className="text-xs text-[#111815]/65 mt-0.5">
                       {STAFF_ROLE_DESCRIPTIONS[member.role]}
                     </p>
+                    {member.email ? (
+                      <p className="text-[11px] font-semibold text-[#124E3F] flex items-center gap-1 mt-1">
+                        <Mail className="w-3.5 h-3.5 shrink-0" />
+                        <span>{member.email}</span>
+                        <span className="text-[#111815]/50 font-normal">
+                          · {member.active ? 'Acceso automático por Gmail' : 'Acceso suspendido'}
+                        </span>
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-[#111815]/45 mt-1">
+                        Sin Gmail vinculado (solo acceso por PIN)
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -477,7 +537,7 @@ export const StaffAndSecurityTab: React.FC<StaffAndSecurityTabProps> = ({
                         'personal_eliminado',
                         `Eliminó al empleado "${member.name}" (${STAFF_ROLE_LABELS[member.role]})`
                       );
-                      void deleteStaffMember(stallId, member.id);
+                      void deleteStaffMember(stallId, member.id, member.email);
                     }}
                     className="min-h-[40px] min-w-[40px] rounded-xl border border-red-200 text-red-700 flex items-center justify-center hover:bg-red-50 transition cursor-pointer"
                     aria-label="Eliminar empleado"

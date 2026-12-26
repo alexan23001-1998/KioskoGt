@@ -13,6 +13,7 @@ import {
   isMarketSanJudas,
   type Order,
   type OrderItem,
+  type StaffAssignment,
   type Stall,
   type UserProfile,
 } from './types/kiosko';
@@ -22,7 +23,9 @@ import {
   claimMarketSanJudasOwnership,
   ensureUserProfile,
   subscribeStalls,
+  subscribeUserStaffAssignments,
 } from './services/kioskoService';
+import { STAFF_ROLE_LABELS } from './components/tenant/StaffAndSecurityTab';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { TopBar } from './components/TopBar';
 import {
@@ -52,6 +55,7 @@ function KioskoAppContent() {
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const [stalls, setStalls] = useState<Stall[]>([]);
+  const [staffAssignments, setStaffAssignments] = useState<StaffAssignment[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeView, setActiveView] = useState<AppView>('grid');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
@@ -146,6 +150,18 @@ function KioskoAppContent() {
   }, [authReady, user?.uid]);
 
   useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !user.email) {
+      setStaffAssignments([]);
+      return;
+    }
+    const unsub = subscribeUserStaffAssignments(
+      user.email,
+      setStaffAssignments
+    );
+    return unsub;
+  }, [authReady, user?.uid, user?.email, user?.emailVerified]);
+
+  useEffect(() => {
     if (!authReady || !user || profile) return;
     const handleOnline = () => {
       const isPrimaryAdminEmail =
@@ -233,6 +249,27 @@ function KioskoAppContent() {
       user ? stalls.filter((s) => s.ownerId && s.ownerId === user.uid) : [],
     [stalls, user]
   );
+
+  const staffStalls = useMemo(() => {
+    if (!user || staffAssignments.length === 0) return [];
+    return stalls.filter(
+      (s) =>
+        s.occupancyStatus === 'occupied' &&
+        s.ownerId !== user.uid &&
+        staffAssignments.some(
+          (a) => a.active && a.stallId === s.id && a.ownerId === s.ownerId
+        )
+    );
+  }, [stalls, user, staffAssignments]);
+
+  const accessibleStalls = useMemo(() => {
+    const map = new Map<string, Stall>();
+    for (const s of ownedStalls) map.set(s.id, s);
+    for (const s of staffStalls) {
+      if (!map.has(s.id)) map.set(s.id, s);
+    }
+    return Array.from(map.values());
+  }, [ownedStalls, staffStalls]);
 
   const [claimingSanJudas, setClaimingSanJudas] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -435,14 +472,15 @@ function KioskoAppContent() {
         userEmail={user.email || ''}
         userPhotoUrl={profile?.customPhotoUrl || user.photoURL || undefined}
         isAdmin={isAdmin}
-        hasOwnedStall={ownedStalls.length > 0}
+        hasOwnedStall={accessibleStalls.length > 0}
+        isStaffOnly={ownedStalls.length === 0 && staffStalls.length > 0}
         hasRentReminder={Boolean(rentReminder)}
         activeView={activeView}
         categoryFilter={categoryFilter}
         onSelectCategory={setCategoryFilter}
         onSelectView={(view) => {
           if (view === 'tenant') {
-            setTenantInitialStallId(ownedStalls[0]?.id || null);
+            setTenantInitialStallId(accessibleStalls[0]?.id || null);
           }
           setActiveView(view);
         }}
@@ -524,6 +562,49 @@ function KioskoAppContent() {
         </div>
       )}
 
+      {staffStalls.length > 0 && activeView !== 'tenant' && (
+        <div className="mx-auto max-w-6xl w-full px-4 pt-3">
+          <div className="rounded-2xl border border-[#124E3F]/20 bg-white p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[#E6F2EC] text-[#124E3F] flex items-center justify-center shrink-0">
+                <Store className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-display text-sm font-extrabold text-[#111815]">
+                  Tienes acceso de personal asignado ({staffStalls.length}{' '}
+                  {staffStalls.length === 1 ? 'casilla' : 'casillas'})
+                </p>
+                <p className="text-xs text-[#111815]/70 mt-0.5 truncate">
+                  {staffStalls
+                    .map((s) => {
+                      const roleObj = staffAssignments.find(
+                        (a) =>
+                          a.active &&
+                          a.stallId === s.id &&
+                          a.ownerId === s.ownerId
+                      );
+                      return `${s.businessName} (${
+                        roleObj ? STAFF_ROLE_LABELS[roleObj.role] : 'Empleado'
+                      })`;
+                    })
+                    .join(' · ')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTenantInitialStallId(staffStalls[0].id);
+                setActiveView('tenant');
+              }}
+              className="min-h-[40px] px-4 rounded-xl bg-[#124E3F] text-white text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer shrink-0 shadow-xs"
+            >
+              Entrar con mi rol
+            </button>
+          </div>
+        </div>
+      )}
+
       {qrNotice && (
         <div className="mx-auto max-w-6xl w-full px-4 pt-3">
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex items-start justify-between gap-3 text-xs sm:text-sm text-amber-950 shadow-xs">
@@ -581,7 +662,8 @@ function KioskoAppContent() {
         {activeView === 'tenant' && (
           <TenantPanel
             user={user}
-            ownedStalls={ownedStalls}
+            ownedStalls={accessibleStalls}
+            staffAssignments={staffAssignments}
             initialStallId={tenantInitialStallId}
             onBack={() => setActiveView('grid')}
             onPreviewStorefront={(st) => setStorefrontStall(st)}

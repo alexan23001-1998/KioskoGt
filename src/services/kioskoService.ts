@@ -28,7 +28,10 @@ import {
   MICRO_BUSINESS_BILLING_OPTIONS,
   ZIGI_ACCOUNT_INFO,
   generateUniqueQrToken,
+  getStaffAssignmentDocId,
   isMarketSanJudas,
+  isValidGmailAddress,
+  normalizeStaffEmail,
   type ProductAgeRestriction,
   type CashClosing,
   type ClosingPeriodType,
@@ -46,6 +49,7 @@ import {
   type ReceiptVerificationResult,
   type RentableBusinessType,
   type RentalEvaluation,
+  type StaffAssignment,
   type StaffRole,
   type Stall,
   type StallAuditLog,
@@ -450,6 +454,36 @@ export function subscribeOwnerOrders(
   const q = query(
     collection(db, path),
     where('stallOwnerId', '==', ownerId),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Order, 'id'>),
+      }));
+      items.sort(
+        (a, b) =>
+          (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)
+      );
+      onUpdate(items);
+    },
+    (error) => {
+      if (isTransientFirestoreNetworkError(error)) return;
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeStallOrders(
+  stallId: string,
+  onUpdate: (orders: Order[]) => void
+): Unsubscribe {
+  const path = 'orders';
+  const q = query(
+    collection(db, path),
+    where('stallId', '==', stallId),
     limit(50)
   );
   return onSnapshot(
@@ -1353,63 +1387,173 @@ export function subscribeStallStaff(
   );
 }
 
+export function subscribeUserStaffAssignments(
+  email: string,
+  onUpdate: (assignments: StaffAssignment[]) => void
+): Unsubscribe {
+  const cleanEmail = normalizeStaffEmail(email);
+  if (!cleanEmail) {
+    onUpdate([]);
+    return () => {};
+  }
+  const path = 'staffAssignments';
+  const q = query(
+    collection(db, path),
+    where('email', '==', cleanEmail),
+    where('active', '==', true),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<StaffAssignment, 'id'>),
+      }));
+      onUpdate(items);
+    },
+    (error) => {
+      if (isTransientFirestoreNetworkError(error)) return;
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
 export async function upsertStaffMember(params: {
   stallId: string;
   ownerId: string;
   staffId?: string;
   name: string;
+  email?: string;
+  previousEmail?: string;
+  ownerEmail?: string;
   role: StaffRole;
   pinHash: string;
   active: boolean;
 }): Promise<void> {
-  const { stallId, ownerId, staffId, name, role, pinHash, active } = params;
+  const {
+    stallId,
+    ownerId,
+    staffId,
+    name,
+    email,
+    previousEmail,
+    ownerEmail,
+    role,
+    pinHash,
+    active,
+  } = params;
   const cleanName = name.trim().slice(0, 100);
+  const cleanEmail = normalizeStaffEmail(email);
+  const cleanPrevEmail = normalizeStaffEmail(previousEmail);
+  const cleanOwnerEmail = normalizeStaffEmail(ownerEmail);
+
+  if (cleanEmail) {
+    if (!isValidGmailAddress(cleanEmail)) {
+      throw new Error(
+        'Ingresa un correo válido de Gmail (ejemplo: empleado@gmail.com).'
+      );
+    }
+    if (cleanOwnerEmail && cleanEmail === cleanOwnerEmail) {
+      throw new Error(
+        'No puedes asignar tu propio correo de dueño como empleado.'
+      );
+    }
+  }
+
+  const targetStaffRef = staffId
+    ? doc(db, 'stalls', stallId, 'staff', staffId)
+    : doc(collection(db, 'stalls', stallId, 'staff'));
+  const targetStaffId = targetStaffRef.id;
+  const batch = writeBatch(db);
+
   if (staffId) {
-    const ref = doc(db, 'stalls', stallId, 'staff', staffId);
-    try {
-      await updateDoc(ref, {
+    batch.update(targetStaffRef, {
+      name: cleanName,
+      email: cleanEmail,
+      role,
+      pinHash,
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(targetStaffRef, {
+      stallId,
+      ownerId,
+      name: cleanName,
+      email: cleanEmail,
+      role,
+      pinHash,
+      active,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (cleanPrevEmail && cleanPrevEmail !== cleanEmail) {
+    const oldAssignRef = doc(
+      db,
+      'staffAssignments',
+      getStaffAssignmentDocId(stallId, cleanPrevEmail)
+    );
+    batch.delete(oldAssignRef);
+  }
+
+  if (cleanEmail) {
+    const assignRef = doc(
+      db,
+      'staffAssignments',
+      getStaffAssignmentDocId(stallId, cleanEmail)
+    );
+    const existingAssignSnap = await getDoc(assignRef);
+    if (existingAssignSnap.exists()) {
+      batch.update(assignRef, {
         name: cleanName,
         role,
-        pinHash,
         active,
         updatedAt: serverTimestamp(),
       });
-    } catch (error) {
-      handleFirestoreError(
-        error,
-        OperationType.UPDATE,
-        `stalls/${stallId}/staff/${staffId}`
-      );
-    }
-  } else {
-    const ref = doc(collection(db, 'stalls', stallId, 'staff'));
-    try {
-      await setDoc(ref, {
+    } else {
+      batch.set(assignRef, {
         stallId,
         ownerId,
+        staffId: targetStaffId,
         name: cleanName,
+        email: cleanEmail,
         role,
-        pinHash,
         active,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } catch (error) {
-      handleFirestoreError(
-        error,
-        OperationType.CREATE,
-        `stalls/${stallId}/staff`
-      );
     }
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      staffId ? OperationType.UPDATE : OperationType.CREATE,
+      staffId ? `stalls/${stallId}/staff/${staffId}` : `stalls/${stallId}/staff`
+    );
   }
 }
 
 export async function deleteStaffMember(
   stallId: string,
-  staffId: string
+  staffId: string,
+  email?: string
 ): Promise<void> {
+  const cleanEmail = normalizeStaffEmail(email);
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'stalls', stallId, 'staff', staffId));
+  if (cleanEmail && isValidGmailAddress(cleanEmail)) {
+    batch.delete(
+      doc(db, 'staffAssignments', getStaffAssignmentDocId(stallId, cleanEmail))
+    );
+  }
   try {
-    await deleteDoc(doc(db, 'stalls', stallId, 'staff', staffId));
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(
       error,

@@ -27,6 +27,7 @@ interface SideDrawerProps {
   userPhotoUrl?: string;
   isAdmin: boolean;
   hasOwnedStall: boolean;
+  isStaffOnly?: boolean;
   hasRentReminder?: boolean;
   activeView: AppView;
   categoryFilter: CategoryFilter;
@@ -44,6 +45,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
   userPhotoUrl,
   isAdmin,
   hasOwnedStall,
+  isStaffOnly,
   hasRentReminder,
   activeView,
   categoryFilter,
@@ -231,7 +233,9 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
               className={navItemClass(activeView === 'tenant')}
             >
               <Package className="w-4 h-4 shrink-0" />
-              <span className="flex-1 truncate">Mi Negocio (Inquilino)</span>
+              <span className="flex-1 truncate">
+                {isStaffOnly ? 'Mi Trabajo (Personal)' : 'Mi Negocio (Inquilino)'}
+              </span>
               {hasRentReminder && (
                 <span
                   className="w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-white/40 shrink-0"
