@@ -3,6 +3,17 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
+      "package_name": "com.kioskogt.app",
+      "sha256_cert_fingerprints": [
+        "31:40:26:F1:0B:78:11:F5:E4:F9:F2:AB:9C:DC:B1:94:F5:0E:91:1F:33:41:B4:14:F0:66:38:62:0C:BD:4B:97",
+        "29:F8:5A:12:8D:4F:DD:69:DE:4A:E3:3F:97:CE:FC:78:80:96:D0:10:A9:BD:95:F8:D6:97:E2:B8:5F:81:FB:94"
+      ]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
       "package_name": "app.run.us_east1.kioskogt_702269170072.twa",
       "sha256_cert_fingerprints": [
         "08:7B:53:AE:92:65:4C:30:0F:A6:8A:4C:AF:2E:DD:62:89:1A:8F:20:93:44:77:5F:79:91:43:64:51:87:36:22"
@@ -10,3 +21,4 @@
     }
   }
 ]
+
