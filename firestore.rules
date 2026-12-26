@@ -56,14 +56,49 @@ service cloud.firestore {
     }
 
     // --- Entity Validation Blueprints ---
+    function isValidSavedAddressesList(list) {
+      return list is list
+        && list.size() <= 5
+        && (
+          list.size() == 0 || (
+            list[0] is map
+            && list[0].keys().hasAll(['id', 'label', 'address'])
+            && list[0].keys().hasOnly(['id', 'label', 'address', 'reference'])
+            && list[0].id is string && list[0].id.size() >= 1 && list[0].id.size() <= 60
+            && list[0].label is string && list[0].label.size() >= 1 && list[0].label.size() <= 40
+            && list[0].address is string && list[0].address.size() >= 4 && list[0].address.size() <= 200
+            && (!('reference' in list[0]) || (list[0].reference is string && list[0].reference.size() <= 160))
+          )
+        );
+    }
+
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'phone', 'birthDate', 'isAdultVerified', 'ageVerifiedAt', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'customPhotoUrl', 'phone',
+          'ownerBio', 'dpiNumber', 'dpiDocumentUrl', 'identityStatus',
+          'identitySubmittedAt', 'identityNote', 'savedAddresses',
+          'defaultAddressId', 'contactHoursStart', 'contactHoursEnd',
+          'deliveryNotesPreference', 'birthDate', 'isAdultVerified',
+          'ageVerifiedAt', 'role', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('customPhotoUrl' in data) || (data.customPhotoUrl is string && data.customPhotoUrl.size() <= 65000))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('ownerBio' in data) || (data.ownerBio is string && data.ownerBio.size() <= 240))
+        && (!('dpiNumber' in data) || (data.dpiNumber is string && data.dpiNumber.size() <= 20 && data.dpiNumber.matches('^[0-9 \\-]*$')))
+        && (!('dpiDocumentUrl' in data) || (data.dpiDocumentUrl is string && data.dpiDocumentUrl.size() <= 65000))
+        && (!('identityStatus' in data) || data.identityStatus in ['none', 'pending', 'verified', 'rejected'])
+        && (!('identitySubmittedAt' in data) || data.identitySubmittedAt == null || data.identitySubmittedAt is timestamp)
+        && (!('identityNote' in data) || (data.identityNote is string && data.identityNote.size() <= 200))
+        && (!('savedAddresses' in data) || isValidSavedAddressesList(data.savedAddresses))
+        && (!('defaultAddressId' in data) || (data.defaultAddressId is string && data.defaultAddressId.size() <= 60))
+        && (!('contactHoursStart' in data) || (data.contactHoursStart is string && data.contactHoursStart.size() <= 5 && data.contactHoursStart.matches('^([0-9]{2}:[0-9]{2})?$')))
+        && (!('contactHoursEnd' in data) || (data.contactHoursEnd is string && data.contactHoursEnd.size() <= 5 && data.contactHoursEnd.matches('^([0-9]{2}:[0-9]{2})?$')))
+        && (!('deliveryNotesPreference' in data) || (data.deliveryNotesPreference is string && data.deliveryNotesPreference.size() <= 200))
         && (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() == 10 && data.birthDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && (!('isAdultVerified' in data) || data.isAdultVerified is bool)
         && (!('ageVerifiedAt' in data) || data.ageVerifiedAt is timestamp)
@@ -564,7 +599,23 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'phone', 'birthDate', 'isAdultVerified', 'ageVerifiedAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'customPhotoUrl', 'phone', 'ownerBio',
+              'dpiNumber', 'dpiDocumentUrl', 'identityStatus', 'identitySubmittedAt',
+              'savedAddresses', 'defaultAddressId', 'contactHoursStart',
+              'contactHoursEnd', 'deliveryNotesPreference',
+              'birthDate', 'isAdultVerified', 'ageVerifiedAt', 'updatedAt'
+            ])
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['dpiNumber', 'dpiDocumentUrl', 'identityStatus', 'identitySubmittedAt'])
+              || (
+                incoming().identityStatus in ['none', 'pending']
+                && (
+                  incoming().identityStatus == 'none'
+                  || incoming().identitySubmittedAt == request.time
+                )
+              )
+            )
             && (
               !incoming().diff(existing()).affectedKeys().hasAny(['birthDate', 'isAdultVerified', 'ageVerifiedAt'])
               || (

@@ -29,13 +29,33 @@ export type LivePlanId =
 export type LiveRequestStatus = 'pending' | 'approved' | 'rejected';
 export type LiveReportStatus = 'pending' | 'reviewed';
 export type ProductAgeRestriction = 'all' | '18+';
+export type IdentityVerificationStatus = 'none' | 'pending' | 'verified' | 'rejected';
+
+export interface SavedAddress {
+  id: string;
+  label: string;
+  address: string;
+  reference?: string;
+}
 
 export interface UserProfile {
   uid: string;
   displayName: string;
   email: string;
   photoURL?: string;
+  customPhotoUrl?: string;
   phone?: string;
+  ownerBio?: string;
+  dpiNumber?: string;
+  dpiDocumentUrl?: string;
+  identityStatus?: IdentityVerificationStatus;
+  identitySubmittedAt?: Timestamp;
+  identityNote?: string;
+  savedAddresses?: SavedAddress[];
+  defaultAddressId?: string;
+  contactHoursStart?: string;
+  contactHoursEnd?: string;
+  deliveryNotesPreference?: string;
   birthDate?: string;
   isAdultVerified?: boolean;
   ageVerifiedAt?: Timestamp;

@@ -393,9 +393,9 @@ function KioskoAppContent() {
       <SideDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        userDisplayName={user.displayName || 'Usuario KioskoGT'}
+        userDisplayName={profile?.displayName || user.displayName || 'Usuario KioskoGT'}
         userEmail={user.email || ''}
-        userPhotoUrl={user.photoURL || undefined}
+        userPhotoUrl={profile?.customPhotoUrl || user.photoURL || undefined}
         isAdmin={isAdmin}
         hasOwnedStall={ownedStalls.length > 0}
         hasRentReminder={Boolean(rentReminder)}

@@ -117,18 +117,38 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
       ? stall.minOrderAmount
       : 0;
 
+  const savedAddresses = userProfile?.savedAddresses || [];
+  const defaultSavedAddress = useMemo(() => {
+    if (savedAddresses.length === 0) return null;
+    return (
+      savedAddresses.find((a) => a.id === userProfile?.defaultAddressId) ||
+      savedAddresses[0]
+    );
+  }, [savedAddresses, userProfile?.defaultAddressId]);
+
+  const formatSavedAddress = (addr: { address: string; reference?: string }) =>
+    addr.reference ? `${addr.address} (Ref.: ${addr.reference})` : addr.address;
+
   const [fulfillmentType, setFulfillmentType] =
     useState<OrderFulfillmentType>('delivery');
-  const [customerName, setCustomerName] = useState(user.displayName || '');
-  const [customerPhone, setCustomerPhone] = useState(defaultPhone);
-  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [customerName, setCustomerName] = useState(
+    userProfile?.displayName || user.displayName || ''
+  );
+  const [customerPhone, setCustomerPhone] = useState(
+    defaultPhone || userProfile?.phone || ''
+  );
+  const [deliveryAddress, setDeliveryAddress] = useState(
+    defaultSavedAddress ? formatSavedAddress(defaultSavedAddress) : ''
+  );
   const [paymentMethod, setPaymentMethod] = useState(
     stall.paymentMethods[0] || 'Efectivo contra entrega'
   );
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentReceiptUrl, setPaymentReceiptUrl] = useState('');
   const [processingReceipt, setProcessingReceipt] = useState(false);
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(
+    userProfile?.deliveryNotesPreference || ''
+  );
   const [customerCoords, setCustomerCoords] = useState<{
     lat: number;
     lng: number;
@@ -1218,6 +1238,29 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
                     <label className="block text-xs font-semibold text-[#111815]/75 mb-1">
                       Dirección de entrega *
                     </label>
+                    {savedAddresses.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {savedAddresses.map((addr) => {
+                          const formatted = formatSavedAddress(addr);
+                          const isSelected = deliveryAddress === formatted;
+                          return (
+                            <button
+                              key={addr.id}
+                              type="button"
+                              onClick={() => setDeliveryAddress(formatted)}
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-[11px] font-bold transition inline-flex items-center gap-1 cursor-pointer ${
+                                isSelected
+                                  ? 'border-[#124E3F] bg-[#124E3F] text-[#FCD34D]'
+                                  : 'border-[#124E3F]/20 bg-[#E6F2EC]/70 text-[#124E3F] hover:bg-[#E6F2EC]'
+                              }`}
+                            >
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span>{addr.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <input
                       type="text"
                       required

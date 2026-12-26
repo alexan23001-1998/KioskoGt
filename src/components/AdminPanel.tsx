@@ -12,6 +12,8 @@ import {
   ShieldCheck,
   Sparkles,
   Store,
+  UserCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -30,6 +32,7 @@ import {
   type RentableBusinessType,
   type Stall,
   type StallPrivateContact,
+  type UserProfile,
   type ZigiPayment,
 } from '../types/kiosko';
 import {
@@ -42,11 +45,13 @@ import {
   adminRejectLivePlanRequest,
   adminRejectPayment,
   adminResolveLiveReport,
+  adminReviewUserIdentity,
   adminUpdateStallSubscription,
   getStallPrivateContact,
   subscribeAllLivePlanRequestsAdmin,
   subscribeAllPaymentsAdmin,
   subscribeLiveReportsAdmin,
+  subscribeUsersWithIdentityAdmin,
 } from '../services/kioskoService';
 
 interface AdminPanelProps {
@@ -69,7 +74,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [payments, setPayments] = useState<ZigiPayment[]>([]);
   const [liveRequests, setLiveRequests] = useState<LivePlanRequest[]>([]);
   const [liveReports, setLiveReports] = useState<LiveReport[]>([]);
-  const [activeTab, setActiveTab] = useState<'payments' | 'live' | 'stalls'>('payments');
+  const [identityUsers, setIdentityUsers] = useState<UserProfile[]>([]);
+  const [identityNotes, setIdentityNotes] = useState<Record<string, string>>({});
+  const [zoomedIdentityDoc, setZoomedIdentityDoc] = useState<UserProfile | null>(null);
+  const [activeTab, setActiveTab] = useState<'payments' | 'live' | 'identities' | 'stalls'>('payments');
   const [contactsMap, setContactsMap] = useState<
     Record<string, StallPrivateContact | null>
   >({});
@@ -102,10 +110,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const unsub = subscribeAllPaymentsAdmin(setPayments);
     const unsubLiveReqs = subscribeAllLivePlanRequestsAdmin(setLiveRequests);
     const unsubLiveReports = subscribeLiveReportsAdmin(setLiveReports);
+    const unsubIdentities = subscribeUsersWithIdentityAdmin(setIdentityUsers);
     return () => {
       unsub();
       unsubLiveReqs();
       unsubLiveReports();
+      unsubIdentities();
     };
   }, []);
 
@@ -132,9 +142,41 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const pendingLive =
       liveRequests.filter((r) => r.status === 'pending').length +
       liveReports.filter((r) => r.status === 'pending').length;
+    const pendingIdentities = identityUsers.filter(
+      (u) => u.identityStatus === 'pending'
+    ).length;
 
-    return { active, available, overdue, suspended, pending, pendingPayments, pendingLive };
-  }, [stalls, payments, liveRequests, liveReports]);
+    return { active, available, overdue, suspended, pending, pendingPayments, pendingLive, pendingIdentities };
+  }, [stalls, payments, liveRequests, liveReports, identityUsers]);
+
+  const handleReviewIdentity = async (
+    targetUser: UserProfile,
+    decision: 'verified' | 'rejected'
+  ) => {
+    setBusyId(`id-${targetUser.uid}`);
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      await adminReviewUserIdentity(
+        targetUser.uid,
+        decision,
+        identityNotes[targetUser.uid] || ''
+      );
+      setFeedback(
+        decision === 'verified'
+          ? `Identidad de ${targetUser.displayName} verificada.`
+          : `DPI de ${targetUser.displayName} rechazado.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo actualizar la verificación de identidad.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleLoadContact = async (stallId: string) => {
     const contact = await getStallPrivateContact(stallId);
@@ -626,6 +668,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('identities')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${
+              activeTab === 'identities'
+                ? 'bg-[#124E3F] text-[#FCD34D] shadow-sm'
+                : 'text-[#111815]/75 hover:text-[#111815] hover:bg-white/70'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" />
+            <span>
+              Identidades ({summary.pendingIdentities > 0 ? `${summary.pendingIdentities} pend.` : identityUsers.length})
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('stalls')}
             className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${
               activeTab === 'stalls'
@@ -1079,6 +1135,162 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Tab: Identity Verifications (Private DPI) */}
+      {activeTab === 'identities' && (
+        <div className="space-y-3">
+          {identityUsers.length === 0 ? (
+            <div className="rounded-3xl border border-[#124E3F]/10 bg-white p-10 text-center text-sm font-medium text-[#111815]/65 shadow-xs">
+              Aún no hay usuarios que hayan enviado su DPI para verificación.
+            </div>
+          ) : (
+            identityUsers.map((u) => {
+              const avatar = u.customPhotoUrl || u.photoURL || '';
+              return (
+                <div
+                  key={u.uid}
+                  className="rounded-3xl border border-[#124E3F]/12 bg-white p-5 space-y-3.5 shadow-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      {avatar ? (
+                        <img
+                          src={avatar}
+                          alt={u.displayName}
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-12 rounded-full object-cover ring-2 ring-[#124E3F]/15 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-full bg-[#124E3F] text-[#FCD34D] flex items-center justify-center font-extrabold shrink-0">
+                          {(u.displayName || 'U').charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-display font-extrabold text-sm text-[#111815] truncate">
+                          {u.displayName}
+                        </p>
+                        <p className="text-xs text-[#111815]/65 truncate">
+                          {u.email}
+                          {u.phone ? ` · ${u.phone}` : ''}
+                        </p>
+                        {u.ownerBio && (
+                          <p className="text-xs text-[#111815]/75">
+                            {u.ownerBio}
+                          </p>
+                        )}
+                        <p className="text-xs font-bold text-[#124E3F] font-mono-num">
+                          DPI: {u.dpiNumber || 'No ingresado'}
+                        </p>
+                        {u.contactHoursStart && u.contactHoursEnd && (
+                          <p className="text-[11px] text-[#111815]/60">
+                            Horario avisos: {u.contactHoursStart} – {u.contactHoursEnd}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      {u.dpiDocumentUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setZoomedIdentityDoc(u)}
+                          className="w-20 h-14 rounded-xl border border-[#124E3F]/20 bg-[#F8FAF8] overflow-hidden cursor-pointer hover:opacity-90 transition"
+                          title="Ampliar foto DPI"
+                        >
+                          <img
+                            src={u.dpiDocumentUrl}
+                            alt={`DPI de ${u.displayName}`}
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      )}
+                      <span
+                        className={`text-xs font-bold ${
+                          u.identityStatus === 'verified'
+                            ? 'text-emerald-700'
+                            : u.identityStatus === 'rejected'
+                              ? 'text-red-700'
+                              : 'text-amber-700'
+                        }`}
+                      >
+                        {u.identityStatus === 'verified'
+                          ? 'Verificado'
+                          : u.identityStatus === 'rejected'
+                            ? 'Rechazado'
+                            : 'En revisión'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2 pt-3 border-t border-[#124E3F]/10">
+                    <input
+                      type="text"
+                      maxLength={200}
+                      value={identityNotes[u.uid] ?? u.identityNote ?? ''}
+                      onChange={(e) =>
+                        setIdentityNotes((prev) => ({
+                          ...prev,
+                          [u.uid]: e.target.value,
+                        }))
+                      }
+                      placeholder="Nota para el usuario (opcional)"
+                      className="flex-1 min-h-[38px] rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] px-3 text-xs font-medium focus:bg-white focus:border-[#124E3F] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyId === `id-${u.uid}`}
+                      onClick={() => void handleReviewIdentity(u, 'verified')}
+                      className="min-h-[38px] px-4 rounded-xl bg-[#124E3F] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-[#0C3A2E] transition cursor-pointer disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Verificar</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === `id-${u.uid}`}
+                      onClick={() => void handleReviewIdentity(u, 'rejected')}
+                      className="min-h-[38px] px-4 rounded-xl border border-red-200 bg-white text-red-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-red-50 transition cursor-pointer disabled:opacity-60"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>Rechazar</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {zoomedIdentityDoc && zoomedIdentityDoc.dpiDocumentUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setZoomedIdentityDoc(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-2xl w-full p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <p className="font-display text-sm font-extrabold text-[#111815]">
+                DPI — {zoomedIdentityDoc.displayName} ({zoomedIdentityDoc.dpiNumber || 'S/N'})
+              </p>
+              <button
+                type="button"
+                onClick={() => setZoomedIdentityDoc(null)}
+                className="p-1.5 rounded-xl hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img
+              src={zoomedIdentityDoc.dpiDocumentUrl}
+              alt={`Documento DPI de ${zoomedIdentityDoc.displayName}`}
+              className="w-full max-h-[70vh] object-contain rounded-2xl bg-[#F4F7F4]"
+            />
+          </div>
         </div>
       )}
     </section>

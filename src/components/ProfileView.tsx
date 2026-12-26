@@ -1,11 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BadgeCheck,
+  Camera,
+  Clock,
   CreditCard,
   FileCheck2,
+  Home,
   Lock,
   MapPin,
   MessageCircle,
+  Plus,
   Radio,
   Receipt,
   RotateCcw,
@@ -14,7 +19,9 @@ import {
   ShoppingBag,
   Star,
   Store,
+  Trash2,
   Upload,
+  UserCheck,
   XCircle,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -24,6 +31,7 @@ import {
   formatShortDate,
   getEffectiveSubscriptionState,
   type Order,
+  type SavedAddress,
   type Stall,
   type UserProfile,
   type ZigiPayment,
@@ -34,7 +42,9 @@ import {
   submitOrderReview,
   subscribeCustomerOrders,
   subscribeUserPayments,
+  updateUserIdentityProfile,
   updateUserPhone,
+  updateUserPreferences,
 } from '../services/kioskoService';
 import { compressGalleryImage } from '../utils/imageCompress';
 import { OrderChatDrawer } from './OrderChatDrawer';
@@ -72,6 +82,46 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [showAgeModal, setShowAgeModal] = useState(false);
   const [savingPhone, setSavingPhone] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  // Identity & Trust state
+  const [displayNameInput, setDisplayNameInput] = useState(
+    profile?.displayName || user.displayName || 'Usuario KioskoGT'
+  );
+  const [customPhotoUrl, setCustomPhotoUrl] = useState(
+    profile?.customPhotoUrl || ''
+  );
+  const [ownerBio, setOwnerBio] = useState(profile?.ownerBio || '');
+  const [dpiNumber, setDpiNumber] = useState(profile?.dpiNumber || '');
+  const [dpiDocumentUrl, setDpiDocumentUrl] = useState(
+    profile?.dpiDocumentUrl || ''
+  );
+  const [savingIdentity, setSavingIdentity] = useState(false);
+  const [identityNotice, setIdentityNotice] = useState<string | null>(null);
+  const [identityError, setIdentityError] = useState<string | null>(null);
+
+  // Shopping & Delivery Preferences state
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(
+    profile?.savedAddresses || []
+  );
+  const [defaultAddressId, setDefaultAddressId] = useState(
+    profile?.defaultAddressId || ''
+  );
+  const [contactHoursStart, setContactHoursStart] = useState(
+    profile?.contactHoursStart || ''
+  );
+  const [contactHoursEnd, setContactHoursEnd] = useState(
+    profile?.contactHoursEnd || ''
+  );
+  const [deliveryNotesPreference, setDeliveryNotesPreference] = useState(
+    profile?.deliveryNotesPreference || ''
+  );
+  const [newAddrLabel, setNewAddrLabel] = useState('');
+  const [newAddrText, setNewAddrText] = useState('');
+  const [newAddrRef, setNewAddrRef] = useState('');
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [prefsNotice, setPrefsNotice] = useState<string | null>(null);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+
   const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [orderFilter, setOrderFilter] = useState<OrderFilterTab>('all');
   const [myPayments, setMyPayments] = useState<ZigiPayment[]>([]);
@@ -166,7 +216,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   useEffect(() => {
     setPhone(profile?.phone || '');
-  }, [profile?.phone]);
+    setDisplayNameInput(
+      profile?.displayName || user.displayName || 'Usuario KioskoGT'
+    );
+    setCustomPhotoUrl(profile?.customPhotoUrl || '');
+    setOwnerBio(profile?.ownerBio || '');
+    setDpiNumber(profile?.dpiNumber || '');
+    setDpiDocumentUrl(profile?.dpiDocumentUrl || '');
+    setSavedAddresses(profile?.savedAddresses || []);
+    setDefaultAddressId(profile?.defaultAddressId || '');
+    setContactHoursStart(profile?.contactHoursStart || '');
+    setContactHoursEnd(profile?.contactHoursEnd || '');
+    setDeliveryNotesPreference(profile?.deliveryNotesPreference || '');
+  }, [
+    profile?.phone,
+    profile?.displayName,
+    profile?.customPhotoUrl,
+    profile?.ownerBio,
+    profile?.dpiNumber,
+    profile?.dpiDocumentUrl,
+    profile?.savedAddresses,
+    profile?.defaultAddressId,
+    profile?.contactHoursStart,
+    profile?.contactHoursEnd,
+    profile?.deliveryNotesPreference,
+    user.displayName,
+  ]);
 
   useEffect(() => {
     const unsubOrders = subscribeCustomerOrders(user.uid, setMyOrders);
@@ -204,11 +279,147 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setSavedNotice(false);
     try {
       await updateUserPhone(user.uid, phone);
+      onProfileUpdated?.({ phone: phone.trim().slice(0, 30) });
       setSavedNotice(true);
     } finally {
       setSavingPhone(false);
     }
   };
+
+  const handleUploadAvatar = async (file: File | undefined) => {
+    if (!file) return;
+    setIdentityError(null);
+    try {
+      const compressed = await compressGalleryImage(file, 260, 45000);
+      setCustomPhotoUrl(compressed);
+    } catch (err) {
+      setIdentityError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo procesar la foto de perfil.'
+      );
+    }
+  };
+
+  const handleUploadDpi = async (file: File | undefined) => {
+    if (!file) return;
+    setIdentityError(null);
+    try {
+      const compressed = await compressGalleryImage(file, 720, 56000);
+      setDpiDocumentUrl(compressed);
+    } catch (err) {
+      setIdentityError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo procesar la foto del documento.'
+      );
+    }
+  };
+
+  const handleSaveIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIdentityError(null);
+    setIdentityNotice(null);
+    setSavingIdentity(true);
+    try {
+      const patch = await updateUserIdentityProfile(user.uid, {
+        displayName: displayNameInput,
+        customPhotoUrl,
+        ownerBio,
+        dpiNumber,
+        dpiDocumentUrl,
+        previousDpiNumber: profile?.dpiNumber,
+        previousDpiDocumentUrl: profile?.dpiDocumentUrl,
+        previousStatus: profile?.identityStatus,
+      });
+      onProfileUpdated?.(patch);
+      setIdentityNotice(
+        patch.identityStatus === 'pending' &&
+          patch.identityStatus !== profile?.identityStatus
+          ? 'Datos guardados. Tu DPI quedó en revisión privada por administración.'
+          : 'Datos de identidad actualizados correctamente.'
+      );
+    } catch (err) {
+      setIdentityError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudieron guardar los datos de identidad.'
+      );
+    } finally {
+      setSavingIdentity(false);
+    }
+  };
+
+  const handleAddAddress = () => {
+    setPrefsError(null);
+    const label = newAddrLabel.trim();
+    const address = newAddrText.trim();
+    const reference = newAddrRef.trim();
+    if (!label) {
+      setPrefsError('Escribe una etiqueta (ej. Casa, Tienda o Trabajo).');
+      return;
+    }
+    if (address.length < 4) {
+      setPrefsError('Escribe una dirección válida (mínimo 4 caracteres).');
+      return;
+    }
+    if (savedAddresses.length >= 5) {
+      setPrefsError('Puedes guardar hasta 5 direcciones.');
+      return;
+    }
+    const nextItem: SavedAddress = {
+      id: `addr-${Date.now()}`,
+      label: label.slice(0, 40),
+      address: address.slice(0, 200),
+      reference: reference.slice(0, 160),
+    };
+    const nextList = [...savedAddresses, nextItem];
+    setSavedAddresses(nextList);
+    if (!defaultAddressId) {
+      setDefaultAddressId(nextItem.id);
+    }
+    setNewAddrLabel('');
+    setNewAddrText('');
+    setNewAddrRef('');
+  };
+
+  const handleRemoveAddress = (id: string) => {
+    const nextList = savedAddresses.filter((a) => a.id !== id);
+    setSavedAddresses(nextList);
+    if (defaultAddressId === id) {
+      setDefaultAddressId(nextList[0]?.id || '');
+    }
+  };
+
+  const handleSavePreferences = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPrefsError(null);
+    setPrefsNotice(null);
+    setSavingPrefs(true);
+    try {
+      const patch = await updateUserPreferences(user.uid, {
+        savedAddresses,
+        defaultAddressId,
+        contactHoursStart,
+        contactHoursEnd,
+        deliveryNotesPreference,
+      });
+      onProfileUpdated?.(patch);
+      setPrefsNotice('Preferencias de compra y entrega guardadas.');
+    } catch (err) {
+      setPrefsError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudieron guardar tus preferencias.'
+      );
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  const activeAvatarUrl = customPhotoUrl || user.photoURL || '';
+  const activeDisplayName =
+    profile?.displayName || user.displayName || 'Usuario KioskoGT';
 
   const filterTabs: Array<{ id: OrderFilterTab; label: string }> = [
     { id: 'all', label: `Todas (${myOrders.length})` },
@@ -248,23 +459,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* User Card */}
       <div className="rounded-3xl border border-[#124E3F]/10 bg-white p-5 sm:p-6 space-y-4 shadow-[0_2px_10px_rgba(17,24,21,0.04),0_12px_32px_-12px_rgba(18,78,63,0.10)]">
         <div className="flex items-center gap-4">
-          {user.photoURL ? (
+          {activeAvatarUrl ? (
             <img
-              src={user.photoURL}
-              alt={user.displayName || 'Usuario'}
+              src={activeAvatarUrl}
+              alt={activeDisplayName}
               referrerPolicy="no-referrer"
-              className="w-16 h-16 rounded-full ring-2 ring-[#124E3F]/20 object-cover"
+              className="w-16 h-16 rounded-full ring-2 ring-[#124E3F]/20 object-cover shrink-0"
             />
           ) : (
-            <div className="w-16 h-16 rounded-full bg-[#124E3F] text-[#FCD34D] flex items-center justify-center font-extrabold text-xl">
-              {(user.displayName || 'K').charAt(0).toUpperCase()}
+            <div className="w-16 h-16 rounded-full bg-[#124E3F] text-[#FCD34D] flex items-center justify-center font-extrabold text-xl shrink-0">
+              {activeDisplayName.charAt(0).toUpperCase()}
             </div>
           )}
           <div className="min-w-0">
-            <h1 className="font-display text-2xl font-extrabold text-[#111815] truncate">
-              {user.displayName || 'Usuario KioskoGT'}
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-display text-2xl font-extrabold text-[#111815] truncate">
+                {activeDisplayName}
+              </h1>
+              {profile?.identityStatus === 'verified' && (
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                  <BadgeCheck className="w-4 h-4 shrink-0" />
+                  <span>Verificado</span>
+                </span>
+              )}
+            </div>
             <p className="text-sm text-[#111815]/65 truncate">{user.email}</p>
+            {profile?.ownerBio && (
+              <p className="text-xs text-[#111815]/75 mt-1 line-clamp-2">
+                {profile.ownerBio}
+              </p>
+            )}
           </div>
         </div>
 
@@ -330,6 +554,421 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           onClose={() => setShowAgeModal(false)}
         />
       )}
+
+      {/* Identity & Trust */}
+      <form
+        onSubmit={handleSaveIdentity}
+        className="rounded-3xl border border-[#124E3F]/10 bg-white p-5 sm:p-6 space-y-4 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <UserCheck className="w-5 h-5 text-[#124E3F]" />
+            <h2 className="font-display text-lg font-extrabold text-[#111815]">
+              Identidad y confianza
+            </h2>
+          </div>
+          {profile?.identityStatus === 'verified' ? (
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+              <BadgeCheck className="w-4 h-4" />
+              <span>DPI verificado</span>
+            </span>
+          ) : profile?.identityStatus === 'pending' ? (
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700">
+              <Clock className="w-4 h-4" />
+              <span>DPI en revisión</span>
+            </span>
+          ) : profile?.identityStatus === 'rejected' ? (
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700">
+              <XCircle className="w-4 h-4" />
+              <span>DPI rechazado</span>
+            </span>
+          ) : null}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Custom Avatar */}
+          <div className="flex items-center gap-3.5 rounded-2xl border border-[#124E3F]/10 bg-[#F8FAF8] p-3.5">
+            {activeAvatarUrl ? (
+              <img
+                src={activeAvatarUrl}
+                alt={activeDisplayName}
+                referrerPolicy="no-referrer"
+                className="w-14 h-14 rounded-full object-cover ring-2 ring-[#124E3F]/15 shrink-0"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-full bg-[#124E3F] text-[#FCD34D] flex items-center justify-center font-extrabold text-lg shrink-0">
+                {activeDisplayName.charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-xs font-bold text-[#111815]">
+                Foto de perfil
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-h-[34px] px-3 rounded-xl bg-white border border-[#124E3F]/20 text-[11px] font-bold text-[#124E3F] inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#E6F2EC] transition">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Cambiar foto</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadAvatar(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {customPhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomPhotoUrl('')}
+                    className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                  >
+                    Usar foto de Google
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Display Name */}
+          <div className="space-y-1">
+            <label className="block text-xs font-semibold text-[#111815]/75">
+              Nombre completo o comercial *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={120}
+              value={displayNameInput}
+              onChange={(e) => setDisplayNameInput(e.target.value)}
+              placeholder="Ej. María López · Tienda La Esquina"
+              className="w-full min-h-[44px] rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] px-3.5 text-sm font-medium focus:bg-white focus:border-[#124E3F] focus:outline-none focus:ring-2 focus:ring-[#124E3F]/15 transition"
+            />
+          </div>
+
+          {/* Owner Bio */}
+          <div className="sm:col-span-2 space-y-1">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold text-[#111815]/75">
+                Breve presentación o descripción (opcional)
+              </label>
+              <span className="text-[11px] text-[#111815]/50 font-mono-num">
+                {ownerBio.length}/240
+              </span>
+            </div>
+            <textarea
+              rows={2}
+              maxLength={240}
+              value={ownerBio}
+              onChange={(e) => setOwnerBio(e.target.value)}
+              placeholder="Cuéntale brevemente a tus clientes o administración quién eres y tu experiencia..."
+              className="w-full rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] px-3.5 py-2.5 text-sm font-medium focus:bg-white focus:border-[#124E3F] focus:outline-none focus:ring-2 focus:ring-[#124E3F]/15 transition"
+            />
+          </div>
+        </div>
+
+        {/* Private DPI Verification */}
+        <div className="pt-4 border-t border-[#124E3F]/10 space-y-3">
+          <div className="flex items-start gap-2">
+            <Lock className="w-4 h-4 text-[#124E3F] mt-0.5 shrink-0" />
+            <div>
+              <p className="text-xs sm:text-sm font-extrabold text-[#111815]">
+                Verificación de identidad (DPI) — Privado
+              </p>
+              <p className="text-[11px] text-[#111815]/65">
+                Solo tú y el administrador pueden ver este documento. Nunca se muestra a clientes ni otros negocios.
+              </p>
+            </div>
+          </div>
+
+          {profile?.identityNote && (
+            <div
+              className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                profile.identityStatus === 'rejected'
+                  ? 'border border-red-200 bg-red-50 text-red-800'
+                  : 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              Nota de administración: {profile.identityNote}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-[#111815]/75">
+                Número de DPI (13 dígitos)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={20}
+                value={dpiNumber}
+                onChange={(e) =>
+                  setDpiNumber(e.target.value.replace(/[^0-9 \-]/g, ''))
+                }
+                placeholder="Ej. 2345 67890 0101"
+                className="w-full min-h-[44px] rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] px-3.5 text-sm font-mono-num font-medium focus:bg-white focus:border-[#124E3F] focus:outline-none focus:ring-2 focus:ring-[#124E3F]/15 transition"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-[#111815]/75">
+                Foto del DPI (frontal, opcional)
+              </label>
+              {dpiDocumentUrl ? (
+                <div className="flex items-center gap-3 rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] p-2">
+                  <img
+                    src={dpiDocumentUrl}
+                    alt="Documento de verificación"
+                    className="w-16 h-12 rounded-lg object-cover border border-black/10 shrink-0"
+                  />
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <label className="font-bold text-[#124E3F] underline underline-offset-2 cursor-pointer">
+                      Cambiar foto
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleUploadDpi(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setDpiDocumentUrl('')}
+                      className="inline-flex items-center gap-1 font-bold text-red-700 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Quitar</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <label className="min-h-[44px] w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#124E3F]/35 bg-[#F8FAF8] px-3 text-xs font-bold text-[#124E3F] cursor-pointer hover:bg-[#E6F2EC] transition">
+                  <Upload className="w-4 h-4 shrink-0" />
+                  <span>Subir foto del DPI</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadDpi(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {identityError && (
+          <p className="text-xs font-semibold text-red-700">{identityError}</p>
+        )}
+        {identityNotice && (
+          <p className="text-xs font-semibold text-emerald-700">
+            {identityNotice}
+          </p>
+        )}
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingIdentity}
+            className="min-h-[44px] px-5 rounded-xl bg-[#124E3F] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#0C3A2E] transition cursor-pointer shadow-xs disabled:opacity-60"
+          >
+            <Save className="w-4 h-4" />
+            <span>
+              {savingIdentity ? 'Guardando...' : 'Guardar identidad'}
+            </span>
+          </button>
+        </div>
+      </form>
+
+      {/* Shopping & Delivery Preferences */}
+      <form
+        onSubmit={handleSavePreferences}
+        className="rounded-3xl border border-[#124E3F]/10 bg-white p-5 sm:p-6 space-y-4 shadow-xs"
+      >
+        <div className="flex items-center gap-2">
+          <Home className="w-5 h-5 text-[#124E3F]" />
+          <h2 className="font-display text-lg font-extrabold text-[#111815]">
+            Preferencias de compra y entrega
+          </h2>
+        </div>
+        <p className="text-xs text-[#111815]/65">
+          Guarda tus direcciones para llenar tus pedidos en 1 toque cuando compres en otras casillas de KioskoGT.
+        </p>
+
+        {/* Saved Addresses List */}
+        {savedAddresses.length > 0 && (
+          <div className="space-y-2">
+            {savedAddresses.map((addr) => {
+              const isDefault = addr.id === defaultAddressId;
+              return (
+                <div
+                  key={addr.id}
+                  className={`rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                    isDefault
+                      ? 'border-[#124E3F]/30 bg-[#E6F2EC]/60'
+                      : 'border-[#124E3F]/12 bg-[#F8FAF8]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <MapPin className="w-3.5 h-3.5 text-[#124E3F] shrink-0" />
+                      <p className="text-xs font-extrabold text-[#111815]">
+                        {addr.label}
+                      </p>
+                      {isDefault && (
+                        <span className="text-[11px] font-bold text-[#124E3F]">
+                          · Principal
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-[#111815]/80 mt-0.5 break-words">
+                      {addr.address}
+                    </p>
+                    {addr.reference && (
+                      <p className="text-[11px] text-[#111815]/60 mt-0.5">
+                        Ref.: {addr.reference}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {!isDefault && (
+                      <button
+                        type="button"
+                        onClick={() => setDefaultAddressId(addr.id)}
+                        className="min-h-[34px] px-3 rounded-lg border border-[#124E3F]/20 bg-white text-[11px] font-bold text-[#124E3F] hover:bg-[#E6F2EC] transition cursor-pointer"
+                      >
+                        Usar principal
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAddress(addr.id)}
+                      aria-label={`Quitar ${addr.label}`}
+                      className="min-h-[34px] px-2.5 rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50 transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Add New Address */}
+        {savedAddresses.length < 5 && (
+          <div className="rounded-2xl border border-dashed border-[#124E3F]/25 bg-[#F8FAF8] p-3.5 space-y-2.5">
+            <p className="text-xs font-bold text-[#124E3F]">
+              Agregar nueva dirección ({savedAddresses.length}/5)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                maxLength={40}
+                value={newAddrLabel}
+                onChange={(e) => setNewAddrLabel(e.target.value)}
+                placeholder="Etiqueta (ej. Casa, Tienda)"
+                className="min-h-[40px] rounded-xl border border-[#124E3F]/15 bg-white px-3 text-xs font-medium focus:border-[#124E3F] focus:outline-none"
+              />
+              <input
+                type="text"
+                maxLength={200}
+                value={newAddrText}
+                onChange={(e) => setNewAddrText(e.target.value)}
+                placeholder="Dirección exacta y zona"
+                className="sm:col-span-2 min-h-[40px] rounded-xl border border-[#124E3F]/15 bg-white px-3 text-xs font-medium focus:border-[#124E3F] focus:outline-none"
+              />
+              <input
+                type="text"
+                maxLength={160}
+                value={newAddrRef}
+                onChange={(e) => setNewAddrRef(e.target.value)}
+                placeholder="Referencia (ej. portón verde, frente a farmacia)"
+                className="sm:col-span-2 min-h-[40px] rounded-xl border border-[#124E3F]/15 bg-white px-3 text-xs font-medium focus:border-[#124E3F] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleAddAddress}
+                className="min-h-[40px] px-4 rounded-xl border border-[#124E3F]/25 bg-white text-xs font-bold text-[#124E3F] hover:bg-[#E6F2EC] transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Agregar</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Default Delivery Note & Preferred Contact Hours */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-[#124E3F]/10">
+          <div className="sm:col-span-2 space-y-1">
+            <label className="block text-xs font-semibold text-[#111815]/75">
+              Indicación general para tus entregas (opcional)
+            </label>
+            <input
+              type="text"
+              maxLength={200}
+              value={deliveryNotesPreference}
+              onChange={(e) => setDeliveryNotesPreference(e.target.value)}
+              placeholder="Ej. Llamar al llegar, tocar timbre dos veces..."
+              className="w-full min-h-[44px] rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] px-3.5 text-sm font-medium focus:bg-white focus:border-[#124E3F] focus:outline-none focus:ring-2 focus:ring-[#124E3F]/15 transition"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-semibold text-[#111815]/75">
+              Horario preferido para avisos — Desde
+            </label>
+            <input
+              type="time"
+              value={contactHoursStart}
+              onChange={(e) => setContactHoursStart(e.target.value)}
+              className="w-full min-h-[44px] rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] px-3.5 text-sm font-medium focus:bg-white focus:border-[#124E3F] focus:outline-none focus:ring-2 focus:ring-[#124E3F]/15 transition"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-semibold text-[#111815]/75">
+              Horario preferido para avisos — Hasta
+            </label>
+            <input
+              type="time"
+              value={contactHoursEnd}
+              onChange={(e) => setContactHoursEnd(e.target.value)}
+              className="w-full min-h-[44px] rounded-xl border border-[#124E3F]/15 bg-[#F8FAF8] px-3.5 text-sm font-medium focus:bg-white focus:border-[#124E3F] focus:outline-none focus:ring-2 focus:ring-[#124E3F]/15 transition"
+            />
+          </div>
+        </div>
+
+        {prefsError && (
+          <p className="text-xs font-semibold text-red-700">{prefsError}</p>
+        )}
+        {prefsNotice && (
+          <p className="text-xs font-semibold text-emerald-700">
+            {prefsNotice}
+          </p>
+        )}
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingPrefs}
+            className="min-h-[44px] px-5 rounded-xl bg-[#124E3F] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#0C3A2E] transition cursor-pointer shadow-xs disabled:opacity-60"
+          >
+            <Save className="w-4 h-4" />
+            <span>
+              {savingPrefs ? 'Guardando...' : 'Guardar preferencias'}
+            </span>
+          </button>
+        </div>
+      </form>
 
       {isAdmin && (
         <div className="rounded-3xl border border-[#124E3F]/15 bg-[#E6F2EC]/80 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">

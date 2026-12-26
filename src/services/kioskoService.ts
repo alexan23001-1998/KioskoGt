@@ -63,6 +63,8 @@ import {
   type LivePlatform,
   type LiveReport,
   type UserProfile,
+  type IdentityVerificationStatus,
+  type SavedAddress,
   type ZigiPayment,
 } from '../types/kiosko';
 
@@ -174,6 +176,190 @@ export async function saveUserAgeVerification(
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
   return { birthDate, isAdultVerified, age };
+}
+
+export async function updateUserIdentityProfile(
+  uid: string,
+  params: {
+    displayName: string;
+    customPhotoUrl?: string;
+    ownerBio?: string;
+    dpiNumber?: string;
+    dpiDocumentUrl?: string;
+    previousDpiNumber?: string;
+    previousDpiDocumentUrl?: string;
+    previousStatus?: IdentityVerificationStatus;
+  }
+): Promise<Partial<UserProfile>> {
+  const cleanName = params.displayName.trim().slice(0, 120);
+  if (cleanName.length < 2) {
+    throw new Error('Ingresa un nombre válido (mínimo 2 caracteres).');
+  }
+  const cleanBio = (params.ownerBio || '').trim().slice(0, 240);
+  const cleanPhoto = (params.customPhotoUrl || '').trim();
+  if (cleanPhoto.length > 65000) {
+    throw new Error('La foto de perfil es muy pesada. Elige otra imagen.');
+  }
+  const cleanDpi = (params.dpiNumber || '')
+    .replace(/[^0-9 \-]/g, '')
+    .trim()
+    .slice(0, 20);
+  const cleanDpiDoc = (params.dpiDocumentUrl || '').trim();
+  if (cleanDpiDoc.length > 65000) {
+    throw new Error('La imagen del documento es muy pesada. Elige otra foto.');
+  }
+
+  const prevDpi = (params.previousDpiNumber || '').trim();
+  const prevDoc = (params.previousDpiDocumentUrl || '').trim();
+  const dpiChanged = cleanDpi !== prevDpi || cleanDpiDoc !== prevDoc;
+  const hasDpiData = cleanDpi.length > 0 || cleanDpiDoc.length > 0;
+
+  const payload: Record<string, unknown> = {
+    displayName: cleanName,
+    customPhotoUrl: cleanPhoto,
+    ownerBio: cleanBio,
+    updatedAt: serverTimestamp(),
+  };
+
+  const localPatch: Partial<UserProfile> = {
+    displayName: cleanName,
+    customPhotoUrl: cleanPhoto,
+    ownerBio: cleanBio,
+  };
+
+  if (dpiChanged) {
+    payload.dpiNumber = cleanDpi;
+    payload.dpiDocumentUrl = cleanDpiDoc;
+    localPatch.dpiNumber = cleanDpi;
+    localPatch.dpiDocumentUrl = cleanDpiDoc;
+    if (hasDpiData) {
+      payload.identityStatus = 'pending';
+      payload.identitySubmittedAt = serverTimestamp();
+      localPatch.identityStatus = 'pending';
+    } else {
+      payload.identityStatus = 'none';
+      localPatch.identityStatus = 'none';
+    }
+  } else if (
+    hasDpiData &&
+    (!params.previousStatus || params.previousStatus === 'none')
+  ) {
+    payload.identityStatus = 'pending';
+    payload.identitySubmittedAt = serverTimestamp();
+    localPatch.identityStatus = 'pending';
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+  return localPatch;
+}
+
+export async function updateUserPreferences(
+  uid: string,
+  params: {
+    savedAddresses: SavedAddress[];
+    defaultAddressId: string;
+    contactHoursStart: string;
+    contactHoursEnd: string;
+    deliveryNotesPreference: string;
+  }
+): Promise<Partial<UserProfile>> {
+  const sanitizedAddresses: SavedAddress[] = params.savedAddresses
+    .slice(0, 5)
+    .map((addr, idx) => ({
+      id: (addr.id || `addr-${Date.now()}-${idx}`).slice(0, 60),
+      label: addr.label.trim().slice(0, 40),
+      address: addr.address.trim().slice(0, 200),
+      reference: (addr.reference || '').trim().slice(0, 160),
+    }))
+    .filter((addr) => addr.label.length >= 1 && addr.address.length >= 4);
+
+  const validDefaultId = sanitizedAddresses.some(
+    (a) => a.id === params.defaultAddressId
+  )
+    ? params.defaultAddressId
+    : sanitizedAddresses[0]?.id || '';
+
+  const timeRegex = /^([0-9]{2}:[0-9]{2})?$/;
+  const cleanStart = timeRegex.test(params.contactHoursStart.trim())
+    ? params.contactHoursStart.trim()
+    : '';
+  const cleanEnd = timeRegex.test(params.contactHoursEnd.trim())
+    ? params.contactHoursEnd.trim()
+    : '';
+  const cleanNotes = params.deliveryNotesPreference.trim().slice(0, 200);
+
+  const patch = {
+    savedAddresses: sanitizedAddresses,
+    defaultAddressId: validDefaultId,
+    contactHoursStart: cleanStart,
+    contactHoursEnd: cleanEnd,
+    deliveryNotesPreference: cleanNotes,
+  };
+
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+  return patch;
+}
+
+export function subscribeUsersWithIdentityAdmin(
+  onUpdate: (users: UserProfile[]) => void
+): Unsubscribe {
+  const path = 'users';
+  const q = query(
+    collection(db, path),
+    where('identityStatus', 'in', ['pending', 'verified', 'rejected']),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => d.data() as UserProfile);
+      items.sort((a, b) => {
+        if (a.identityStatus === 'pending' && b.identityStatus !== 'pending') return -1;
+        if (a.identityStatus !== 'pending' && b.identityStatus === 'pending') return 1;
+        return (
+          (b.identitySubmittedAt?.toMillis() || 0) -
+          (a.identitySubmittedAt?.toMillis() || 0)
+        );
+      });
+      onUpdate(items);
+    },
+    (error) => {
+      if (isTransientFirestoreNetworkError(error)) return;
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function adminReviewUserIdentity(
+  uid: string,
+  decision: 'verified' | 'rejected',
+  note: string
+): Promise<void> {
+  const cleanNote = note.trim().slice(0, 200);
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      identityStatus: decision,
+      identityNote:
+        cleanNote ||
+        (decision === 'verified'
+          ? 'Identidad verificada por administración.'
+          : 'Documento ilegible o datos incompletos.'),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
 }
 
 export function subscribeStalls(
