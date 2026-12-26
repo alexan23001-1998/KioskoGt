@@ -10,6 +10,9 @@
         "email": { "type": "string", "format": "email", "maxLength": 180 },
         "photoURL": { "type": "string", "maxLength": 500 },
         "phone": { "type": "string", "maxLength": 30 },
+        "birthDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "isAdultVerified": { "type": "boolean" },
+        "ageVerifiedAt": { "type": "string", "format": "date-time" },
         "role": { "type": "string", "enum": ["user", "admin"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -140,6 +143,7 @@
         "minStock": { "type": "integer" },
         "imageUrl": { "type": "string", "maxLength": 65000 },
         "available": { "type": "boolean" },
+        "ageRestriction": { "type": "string", "enum": ["all", "18+"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

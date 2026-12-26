@@ -465,6 +465,7 @@ async function startServer() {
     const target = fs.existsSync(prodPath) ? prodPath : devPath;
     if (fs.existsSync(target)) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.sendFile(target);
       return;
@@ -481,12 +482,36 @@ async function startServer() {
         'Content-Type',
         'application/manifest+json; charset=utf-8'
       );
+      res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.sendFile(target);
       return;
     }
     res.status(404).json({ error: 'manifest.webmanifest no encontrado' });
   });
+
+  app.get('/sw-push.js', (_req, res) => {
+    const prodPath = path.resolve(process.cwd(), 'dist', 'sw-push.js');
+    const devPath = path.resolve(process.cwd(), 'public', 'sw-push.js');
+    const target = fs.existsSync(prodPath) ? prodPath : devPath;
+    if (fs.existsSync(target)) {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(target);
+      return;
+    }
+    res.status(404).send('// sw-push.js no encontrado');
+  });
+
+  app.use(
+    ['/screenshots', '/pwa-192x192.png', '/pwa-512x512.png', '/pwa-maskable-512x512.png', '/apple-touch-icon.png', '/icon.svg'],
+    (_req, res, next) => {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      next();
+    }
+  );
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

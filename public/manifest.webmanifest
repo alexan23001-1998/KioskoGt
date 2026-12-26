@@ -2,11 +2,12 @@
   "id": "/",
   "name": "KioskoGT",
   "short_name": "KioskoGT",
-  "description": "Aquí encontrarás todo lo que necesitas en un solo lugar.",
+  "description": "Aquí encontrarás todo lo que necesitas en un solo lugar. Plataforma comercial local para todo público (mayores de 13 años).",
   "lang": "es-GT",
   "dir": "ltr",
   "orientation": "portrait",
   "categories": ["shopping", "business", "food"],
+  "age_rating": "Todo público (13+)",
   "theme_color": "#124E3F",
   "background_color": "#F4F7F4",
   "display": "standalone",
@@ -34,6 +35,36 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshots/home-mobile.jpg",
+      "sizes": "768x1376",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Plaza principal de KioskoGT con comercios locales y micro negocios"
+    },
+    {
+      "src": "/screenshots/store-mobile.jpg",
+      "sizes": "768x1376",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Tienda dentro de KioskoGT con catálogo de productos y carrito"
+    },
+    {
+      "src": "/screenshots/merchant-mobile.jpg",
+      "sizes": "768x1376",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Panel Mi Negocio para pedidos, inventario, caja y transmisiones En Vivo"
+    },
+    {
+      "src": "/screenshots/plaza-desktop.jpg",
+      "sizes": "1376x768",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Vista de escritorio y tablet de la plaza comercial KioskoGT"
     }
   ]
 }

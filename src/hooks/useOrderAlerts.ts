@@ -88,7 +88,10 @@ export function useOrderAlerts(params: {
             order.fulfillmentType === 'pickup' ? ' (Retiro en local)' : ''
           }`;
           playNewOrderSound();
-          showBrowserNotification(title, body);
+          showBrowserNotification(title, body, {
+            tag: `owner-order-${order.id}`,
+            url: '/',
+          });
           pushToast({
             id: `owner-${order.id}-${Date.now()}`,
             title,
@@ -145,7 +148,10 @@ export function useOrderAlerts(params: {
               ? `Pedido cancelado: ${order.cancelReason}`
               : `Tu pedido ahora está: ${statusText}`;
           playOrderUpdateSound();
-          showBrowserNotification(title, body);
+          showBrowserNotification(title, body, {
+            tag: `cust-status-${order.id}-${order.status}`,
+            url: '/',
+          });
           pushToast({
             id: `cust-status-${order.id}-${Date.now()}`,
             title,
@@ -166,7 +172,10 @@ export function useOrderAlerts(params: {
                     : '.'
                 }`;
           playOrderUpdateSound();
-          showBrowserNotification(title, body);
+          showBrowserNotification(title, body, {
+            tag: `cust-proof-${order.id}-${curProof}`,
+            url: '/',
+          });
           pushToast({
             id: `cust-proof-${order.id}-${Date.now()}`,
             title,

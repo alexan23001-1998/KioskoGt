@@ -7,6 +7,7 @@ import {
   isSoundAlertsEnabled,
   playNewOrderSound,
   requestBrowserNotificationPermission,
+  sendTestPushNotification,
   setPushAlertsEnabled,
   setSoundAlertsEnabled,
 } from '../utils/alerts';
@@ -28,10 +29,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [perm, setPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     getBrowserNotificationPermission()
   );
+  const [pushFeedback, setPushFeedback] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!alertsOpen) return;
+    setPerm(getBrowserNotificationPermission());
+    setPushFeedback(null);
     const onOutside = (e: MouseEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
         setAlertsOpen(false);
@@ -50,14 +54,46 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const togglePush = async () => {
     if (perm === 'unsupported') return;
+    setPushFeedback(null);
     if (pushOn && perm === 'granted') {
       setPushOn(false);
       setPushAlertsEnabled(false);
+      setPushFeedback('Notificaciones push pausadas.');
       return;
     }
     const result = await requestBrowserNotificationPermission();
     setPerm(result);
     setPushOn(result === 'granted');
+    if (result === 'granted') {
+      const sent = await sendTestPushNotification();
+      setPushFeedback(
+        sent === 'sent'
+          ? '¡Listo! Te enviamos una notificación de prueba.'
+          : 'Permiso concedido.'
+      );
+    } else if (result === 'denied') {
+      setPushFeedback(
+        'Permiso bloqueado. Actívalo desde los ajustes de tu navegador o teléfono.'
+      );
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushFeedback(null);
+    const result = await sendTestPushNotification();
+    setPerm(getBrowserNotificationPermission());
+    if (result === 'sent') {
+      setPushOn(true);
+      setPushFeedback('Notificación de prueba enviada.');
+    } else if (result === 'denied') {
+      setPushFeedback(
+        'Permiso bloqueado. Habilítalo en los ajustes del sitio.'
+      );
+    } else {
+      setPushFeedback(
+        'Instala la app en tu pantalla de inicio para recibir notificaciones push.'
+      );
+    }
   };
 
   const anyAlertActive = soundOn || (pushOn && perm === 'granted');
@@ -164,24 +200,42 @@ export const TopBar: React.FC<TopBarProps> = ({
                     </span>
                   </button>
                 ) : (
-                  <p className="text-[11px] text-[#111815]/60">
-                    Las notificaciones del navegador no están disponibles aquí; recibirás avisos sonoros y en pantalla.
+                  <p className="text-[11px] text-[#111815]/60 leading-snug">
+                    En este navegador no están disponibles las notificaciones push; instala la app o usa los avisos sonoros y en pantalla.
                   </p>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!soundOn) {
-                      setSoundOn(true);
-                      setSoundAlertsEnabled(true);
-                    }
-                    playNewOrderSound();
-                  }}
-                  className="w-full min-h-[36px] rounded-xl bg-[#E6F2EC] text-[#124E3F] text-xs font-bold hover:bg-[#124E3F] hover:text-white transition cursor-pointer"
-                >
-                  Probar sonido de alerta
-                </button>
+                {pushFeedback && (
+                  <p className="text-[11px] font-medium text-[#124E3F] bg-[#E6F2EC] rounded-xl px-3 py-2 leading-snug">
+                    {pushFeedback}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 gap-2">
+                  {perm !== 'unsupported' && perm !== 'denied' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleTestPush()}
+                      className="w-full min-h-[36px] rounded-xl bg-[#124E3F] text-white text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
+                    >
+                      Probar notificación push
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!soundOn) {
+                        setSoundOn(true);
+                        setSoundAlertsEnabled(true);
+                      }
+                      playNewOrderSound();
+                    }}
+                    className="w-full min-h-[36px] rounded-xl bg-[#E6F2EC] text-[#124E3F] text-xs font-bold hover:bg-[#124E3F] hover:text-white transition cursor-pointer"
+                  >
+                    Probar sonido de alerta
+                  </button>
+                </div>
               </div>
             )}
           </div>

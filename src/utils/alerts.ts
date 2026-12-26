@@ -135,9 +135,47 @@ export function playOrderUpdateSound(): void {
   }
 }
 
+export interface NotificationOptionsLite {
+  url?: string;
+  tag?: string;
+}
+
+async function displayNotificationViaSW(
+  title: string,
+  body: string,
+  options?: NotificationOptionsLite
+): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return false;
+  }
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration || typeof registration.showNotification !== 'function') {
+      return false;
+    }
+    const notifOptions: NotificationOptions & {
+      renotify?: boolean;
+      vibrate?: number[];
+    } = {
+      body,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag: options?.tag || `kiosk-${Date.now()}`,
+      renotify: true,
+      vibrate: [120, 60, 120],
+      data: { url: options?.url || '/' },
+    };
+    await registration.showNotification(title, notifOptions);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function showBrowserNotification(
   title: string,
-  body: string
+  body: string,
+  options?: NotificationOptionsLite
 ): void {
   if (
     typeof window === 'undefined' ||
@@ -147,13 +185,55 @@ export function showBrowserNotification(
   ) {
     return;
   }
-  try {
-    new Notification(title, {
-      body,
-      icon: '/pwa-192x192.png',
-      tag: `kiosk-${Date.now()}`,
-    });
-  } catch {
-    // Sandboxed iframe or unsupported environment
+
+  void displayNotificationViaSW(title, body, options).then((shownBySW) => {
+    if (shownBySW) return;
+    try {
+      new Notification(title, {
+        body,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        tag: options?.tag || `kiosk-${Date.now()}`,
+      });
+    } catch {
+      // Sandboxed iframe or unsupported environment
+    }
+  });
+}
+
+export async function sendTestPushNotification(): Promise<
+  'sent' | 'denied' | 'unsupported'
+> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
   }
+  let permission: NotificationPermission = Notification.permission;
+  if (permission === 'default') {
+    const req = await requestBrowserNotificationPermission();
+    if (req === 'unsupported') return 'unsupported';
+    permission = req;
+  }
+  if (permission !== 'granted') {
+    return 'denied';
+  }
+  setPushAlertsEnabled(true);
+  const title = 'KioskoGT · Notificaciones activas';
+  const body = 'Recibirás avisos de pedidos y actualizaciones en tiempo real.';
+  const shownBySW = await displayNotificationViaSW(title, body, {
+    tag: 'kioskogt-test',
+    url: '/',
+  });
+  if (!shownBySW) {
+    try {
+      new Notification(title, {
+        body,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        tag: 'kioskogt-test',
+      });
+    } catch {
+      return 'unsupported';
+    }
+  }
+  return 'sent';
 }

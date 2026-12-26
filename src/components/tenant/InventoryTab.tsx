@@ -18,8 +18,13 @@ import {
   formatShortDate,
   type InventoryReviewFrequency,
   type Product,
+  type ProductAgeRestriction,
   type Stall,
 } from '../../types/kiosko';
+import {
+  detectAgeRestrictedProduct,
+  isProductAgeRestricted,
+} from '../../utils/moderation';
 import {
   completeInventoryReviewBatch,
   deleteProduct,
@@ -60,7 +65,21 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   const [prodImg, setProdImg] = useState('');
   const [prodImgSavings, setProdImgSavings] = useState<string | null>(null);
   const [prodAvailable, setProdAvailable] = useState(true);
+  const [prodAgeRestriction, setProdAgeRestriction] =
+    useState<ProductAgeRestriction>('all');
+  const [ageManuallySet, setAgeManuallySet] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
+
+  const detectedRestricted = useMemo(
+    () => detectAgeRestrictedProduct([prodName, prodCategory, prodVariants]),
+    [prodName, prodCategory, prodVariants]
+  );
+
+  const effectiveAgeRestriction: ProductAgeRestriction = ageManuallySet
+    ? prodAgeRestriction
+    : detectedRestricted.isRestricted
+      ? '18+'
+      : prodAgeRestriction;
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -144,6 +163,8 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
     setProdMinStock('3');
     setProdImg('');
     setProdAvailable(true);
+    setProdAgeRestriction('all');
+    setAgeManuallySet(false);
   };
 
   const handleProdImgUpload = async (
@@ -195,6 +216,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
         minStock: Number(prodMinStock) || 0,
         imageUrl: prodImg,
         available: prodAvailable,
+        ageRestriction: effectiveAgeRestriction,
       });
       const updatedIndex = [
         ...products.filter((p) => p.id !== editingProductId),
@@ -229,6 +251,8 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
     setProdMinStock(p.minStock !== undefined ? String(p.minStock) : '3');
     setProdImg(p.imageUrl);
     setProdAvailable(p.available);
+    setProdAgeRestriction(p.ageRestriction === '18+' ? '18+' : 'all');
+    setAgeManuallySet(Boolean(p.ageRestriction));
   };
 
   const openReviewChecklist = () => {
@@ -592,6 +616,48 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
             )}
           </div>
 
+          <div className="space-y-2 rounded-2xl border border-[#124E3F]/15 bg-[#F4F7F4]/70 p-3">
+            <p className="text-xs font-bold text-[#124E3F]">
+              Público permitido para este producto
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setProdAgeRestriction('all');
+                  setAgeManuallySet(true);
+                }}
+                className={`min-h-[40px] rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  effectiveAgeRestriction === 'all'
+                    ? 'bg-[#124E3F] text-white border-[#124E3F]'
+                    : 'bg-white text-[#111815]/80 border-[#124E3F]/15 hover:bg-[#E6F2EC]'
+                }`}
+              >
+                Todo público
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setProdAgeRestriction('18+');
+                  setAgeManuallySet(true);
+                }}
+                className={`min-h-[40px] rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  effectiveAgeRestriction === '18+'
+                    ? 'bg-rose-700 text-white border-rose-700'
+                    : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                }`}
+              >
+                Solo mayores de 18+
+              </button>
+            </div>
+            {detectedRestricted.isRestricted &&
+              effectiveAgeRestriction === '18+' && (
+                <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5 leading-snug">
+                  {detectedRestricted.reason}
+                </p>
+              )}
+          </div>
+
           <label className="flex items-center gap-2.5 text-sm font-medium cursor-pointer">
             <input
               type="checkbox"
@@ -723,6 +789,11 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                         },
                         { header: 'Stock', align: 'right', value: (p) => p.stock ?? 0 },
                         {
+                          header: 'Edad',
+                          value: (p) =>
+                            isProductAgeRestricted(p) ? 'Solo +18' : 'Todo público',
+                        },
+                        {
                           header: 'Estado',
                           value: (p) => (p.available ? 'Activo' : 'Oculto'),
                         },
@@ -783,6 +854,11 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                         {prod.category && (
                           <span className="text-[11px] font-semibold text-[#124E3F]">
                             · {prod.category}
+                          </span>
+                        )}
+                        {isProductAgeRestricted(prod) && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-rose-100 border border-rose-200 text-rose-800 text-[10px] font-extrabold">
+                            +18
                           </span>
                         )}
                       </div>

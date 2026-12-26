@@ -17,13 +17,18 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { assertAllowedCommercialContent } from '../utils/moderation';
+import {
+  assertAllowedCommercialContent,
+  calculateAgeFromBirthDate,
+  isProductAgeRestricted,
+} from '../utils/moderation';
 import {
   ADMIN_EMAIL,
   BUSINESS_PLANS,
   MICRO_BUSINESS_BILLING_OPTIONS,
   ZIGI_ACCOUNT_INFO,
   generateUniqueQrToken,
+  type ProductAgeRestriction,
   type CashClosing,
   type ClosingPeriodType,
   type ExpenseCategory,
@@ -61,39 +66,65 @@ import {
   type ZigiPayment,
 } from '../types/kiosko';
 
+function isTransientFirestoreNetworkError(error: unknown): boolean {
+  if (!error) return false;
+  const code =
+    typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'unavailable' ||
+    msg.includes('the client is offline') ||
+    msg.includes('Could not reach Cloud Firestore backend')
+  );
+}
+
 export async function ensureUserProfile(
   user: User
 ): Promise<{ profile: UserProfile; isAdmin: boolean }> {
   const userRef = doc(db, 'users', user.uid);
-  let profile: UserProfile;
+  const fallbackProfile: UserProfile = {
+    uid: user.uid,
+    displayName: user.displayName?.trim() || 'Usuario KioskoGT',
+    email: user.email || '',
+    photoURL: user.photoURL || '',
+    phone: '',
+    role: 'user',
+  };
 
-  try {
-    const snap = await getDoc(userRef);
-    if (!snap.exists()) {
-      const payload = {
-        uid: user.uid,
-        displayName: user.displayName?.trim() || 'Usuario KioskoGT',
-        email: user.email || '',
-        photoURL: user.photoURL || '',
-        phone: '',
-        role: 'user' as const,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(userRef, payload);
-      profile = {
-        uid: payload.uid,
-        displayName: payload.displayName,
-        email: payload.email,
-        photoURL: payload.photoURL,
-        phone: payload.phone,
-        role: 'user',
-      };
-    } else {
-      profile = snap.data() as UserProfile;
+  let profile: UserProfile = fallbackProfile;
+  let step: OperationType = OperationType.GET;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      step = OperationType.GET;
+      const snap = await getDoc(userRef);
+      if (!snap.exists()) {
+        step = OperationType.WRITE;
+        const payload = {
+          ...fallbackProfile,
+          role: 'user' as const,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(userRef, payload);
+        profile = fallbackProfile;
+      } else {
+        profile = snap.data() as UserProfile;
+      }
+      break;
+    } catch (error) {
+      if (isTransientFirestoreNetworkError(error)) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          continue;
+        }
+        profile = fallbackProfile;
+        break;
+      }
+      handleFirestoreError(error, step, `users/${user.uid}`);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
   }
 
   let isAdmin =
@@ -123,6 +154,28 @@ export async function updateUserPhone(uid: string, phone: string): Promise<void>
   }
 }
 
+export async function saveUserAgeVerification(
+  uid: string,
+  birthDate: string
+): Promise<{ birthDate: string; isAdultVerified: boolean; age: number }> {
+  const age = calculateAgeFromBirthDate(birthDate);
+  if (age === null) {
+    throw new Error('Ingresa una fecha de nacimiento válida.');
+  }
+  const isAdultVerified = age >= 18;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      birthDate,
+      isAdultVerified,
+      ageVerifiedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+  return { birthDate, isAdultVerified, age };
+}
+
 export function subscribeStalls(
   onUpdate: (stalls: Stall[]) => void
 ): Unsubscribe {
@@ -143,6 +196,7 @@ export function subscribeStalls(
       onUpdate(items);
     },
     (error) => {
+      if (isTransientFirestoreNetworkError(error)) return;
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -165,6 +219,7 @@ export function subscribeStallProducts(
       onUpdate(items);
     },
     (error) => {
+      if (isTransientFirestoreNetworkError(error)) return;
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -194,6 +249,7 @@ export function subscribeCustomerOrders(
       onUpdate(items);
     },
     (error) => {
+      if (isTransientFirestoreNetworkError(error)) return;
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -223,6 +279,7 @@ export function subscribeOwnerOrders(
       onUpdate(items);
     },
     (error) => {
+      if (isTransientFirestoreNetworkError(error)) return;
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -881,6 +938,7 @@ export async function upsertProduct(params: {
   minStock?: number;
   imageUrl: string;
   available: boolean;
+  ageRestriction?: ProductAgeRestriction;
 }): Promise<void> {
   const {
     stallId,
@@ -896,6 +954,7 @@ export async function upsertProduct(params: {
     minStock = 3,
     imageUrl,
     available,
+    ageRestriction,
   } = params;
 
   const cleanName = name.trim().slice(0, 100);
@@ -903,6 +962,8 @@ export async function upsertProduct(params: {
   const cleanCat = category.trim().slice(0, 60);
   const cleanVar = variantsText.trim().slice(0, 160);
   assertAllowedCommercialContent([cleanName, cleanPres, cleanCat, cleanVar]);
+  const resolvedAgeRestriction: ProductAgeRestriction =
+    ageRestriction === '18+' || ageRestriction === 'all' ? ageRestriction : 'all';
   const cleanPrice = Math.max(0.01, Math.min(100000, Number(price) || 1));
   const cleanCost = Math.max(0, Math.min(100000, Number(costPrice) || 0));
   const cleanStock = Math.max(0, Math.min(1000000, Math.round(Number(stock) || 0)));
@@ -923,6 +984,7 @@ export async function upsertProduct(params: {
         minStock: cleanMinStock,
         imageUrl: cleanImg,
         available,
+        ageRestriction: resolvedAgeRestriction,
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
@@ -948,6 +1010,7 @@ export async function upsertProduct(params: {
         minStock: cleanMinStock,
         imageUrl: cleanImg,
         available,
+        ageRestriction: resolvedAgeRestriction,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1415,6 +1478,7 @@ export async function createOrder(params: {
     });
   }
 
+  let containsRestrictedProduct = false;
   for (const [productId, req] of qtyByProduct.entries()) {
     try {
       const snap = await getDoc(doc(db, 'stalls', stall.id, 'products', productId));
@@ -1428,10 +1492,25 @@ export async function createOrder(params: {
           `Solo quedan ${prod.stock} unidad(es) disponibles de "${req.name}".`
         );
       }
+      if (isProductAgeRestricted(prod)) {
+        containsRestrictedProduct = true;
+      }
     } catch (err) {
       if (err instanceof Error && (err.message.includes('disponible') || err.message.includes('Solo quedan'))) {
         throw err;
       }
+    }
+  }
+
+  if (containsRestrictedProduct) {
+    const userSnap = await getDoc(doc(db, 'users', customerId));
+    const userData = userSnap.exists() ? (userSnap.data() as UserProfile) : null;
+    if (userData?.isAdultVerified !== true) {
+      throw new Error(
+        userData?.isAdultVerified === false
+          ? 'Tu cuenta está registrada como menor de 18 años. No puedes comprar alcohol, tabaco ni productos +18.'
+          : 'Este pedido incluye productos solo para mayores de 18 años (+18). Verifica tu edad primero.'
+      );
     }
   }
 

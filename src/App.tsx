@@ -144,6 +144,24 @@ function KioskoAppContent() {
   }, [authReady, user?.uid]);
 
   useEffect(() => {
+    if (!authReady || !user || profile) return;
+    const handleOnline = () => {
+      const isPrimaryAdminEmail =
+        user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+      void ensureUserProfile(user)
+        .then((res) => {
+          setProfile(res.profile);
+          setIsAdmin(res.isAdmin || isPrimaryAdminEmail);
+        })
+        .catch(() => {
+          // Will retry on next reconnect/refresh
+        });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [authReady, user, profile]);
+
+  useEffect(() => {
     if (!isAdmin || autoExpandedRef.current) return;
     if (stalls.length > 0 && stalls.length < 36) {
       autoExpandedRef.current = true;
@@ -481,6 +499,9 @@ function KioskoAppContent() {
               setActiveView('tenant');
             }}
             onOpenAdmin={() => setActiveView('admin')}
+            onProfileUpdated={(patch) =>
+              setProfile((prev) => (prev ? { ...prev, ...patch } : prev))
+            }
             onBack={() => setActiveView('grid')}
           />
         )}
@@ -578,6 +599,10 @@ function KioskoAppContent() {
         <StorefrontModal
           stall={liveStorefrontStall}
           user={user}
+          userProfile={profile}
+          onProfileUpdated={(patch) =>
+            setProfile((prev) => (prev ? { ...prev, ...patch } : prev))
+          }
           defaultPhone={profile?.phone || ''}
           initialCartItems={reorderItems}
           onClose={() => {

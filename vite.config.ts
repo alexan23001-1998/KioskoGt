@@ -12,16 +12,21 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['apple-touch-icon.png', 'icon.svg'],
+        includeAssets: ['apple-touch-icon.png', 'icon.svg', 'sw-push.js'],
         manifest: {
           id: '/',
           name: 'KioskoGT',
           short_name: 'KioskoGT',
-          description: 'Aquí encontrarás todo lo que necesitas en un solo lugar.',
+          description:
+            'Aquí encontrarás todo lo que necesitas en un solo lugar. Plataforma comercial local para todo público (mayores de 13 años).',
           lang: 'es-GT',
           dir: 'ltr',
           orientation: 'portrait',
           categories: ['shopping', 'business', 'food'],
+          // Clasificación declarada: Todo público (no dirigida a menores de 13 años)
+          ...({
+            age_rating: 'Todo público (13+)',
+          } as Record<string, unknown>),
           theme_color: '#124E3F',
           background_color: '#F4F7F4',
           display: 'standalone',
@@ -51,18 +56,54 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          screenshots: [
+            {
+              src: '/screenshots/home-mobile.jpg',
+              sizes: '768x1376',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'Plaza principal de KioskoGT con comercios locales y micro negocios',
+            },
+            {
+              src: '/screenshots/store-mobile.jpg',
+              sizes: '768x1376',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'Tienda dentro de KioskoGT con catálogo de productos y carrito',
+            },
+            {
+              src: '/screenshots/merchant-mobile.jpg',
+              sizes: '768x1376',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'Panel Mi Negocio para pedidos, inventario, caja y transmisiones En Vivo',
+            },
+            {
+              src: '/screenshots/plaza-desktop.jpg',
+              sizes: '1376x768',
+              type: 'image/jpeg',
+              form_factor: 'wide',
+              label: 'Vista de escritorio y tablet de la plaza comercial KioskoGT',
+            },
+          ],
         },
         workbox: {
+          clientsClaim: true,
+          skipWaiting: true,
+          cleanupOutdatedCaches: true,
+          importScripts: ['/sw-push.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          navigateFallback: '/index.html',
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/\.well-known\//,
+            /^\/sw-push\.js/,
             /^\/politica-de-privacidad/,
             /^\/privacidad/,
             /^\/eliminacion-de-cuenta/,
             /^\/eliminar-cuenta/,
           ],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -70,7 +111,7 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'google-fonts-cache',
                 expiration: {
-                  maxEntries: 10,
+                  maxEntries: 12,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
@@ -84,7 +125,7 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'gstatic-fonts-cache',
                 expiration: {
-                  maxEntries: 10,
+                  maxEntries: 20,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
@@ -92,11 +133,63 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: ({ url, request }) =>
+                request.destination === 'image' &&
+                url.origin === self.location.origin,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'local-images-cache',
+                expiration: {
+                  maxEntries: 100,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com|lh3\.googleusercontent\.com|images\.unsplash\.com)\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'external-media-cache',
+                expiration: {
+                  maxEntries: 150,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^\/(politica-de-privacidad|privacidad|eliminacion-de-cuenta|eliminar-cuenta)/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'legal-pages-cache',
+                expiration: {
+                  maxEntries: 8,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(firestore|identitytoolkit|securetoken)\.googleapis\.com\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^\/api\/.*/i,
+              handler: 'NetworkOnly',
+            },
           ],
         },
         devOptions: {
           enabled: true,
-          type: 'module',
+          type: 'classic',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

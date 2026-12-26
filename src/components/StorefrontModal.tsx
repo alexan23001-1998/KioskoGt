@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileCheck2,
   Landmark,
+  Lock,
   MapPin,
   MessageCircle,
   Minus,
@@ -46,6 +47,7 @@ import {
   type StallPaymentQr,
   type StallPromotion,
   type StallReview,
+  type UserProfile,
 } from '../types/kiosko';
 import {
   createOrder,
@@ -53,13 +55,17 @@ import {
   fetchStallReviews,
   subscribeStallProducts,
 } from '../services/kioskoService';
+import { isProductAgeRestricted } from '../utils/moderation';
 import { formatBytes, optimizeImageForCloud } from '../utils/imageCompress';
 import { OrderChatDrawer } from './OrderChatDrawer';
 import { OrderReceiptModal } from './OrderReceiptModal';
+import { AgeVerificationModal } from './AgeVerificationModal';
 
 interface StorefrontModalProps {
   stall: Stall;
   user: User;
+  userProfile?: UserProfile | null;
+  onProfileUpdated?: (patch: Partial<UserProfile>) => void;
   defaultPhone?: string;
   initialCartItems?: OrderItem[];
   onClose: () => void;
@@ -78,6 +84,8 @@ function getCartKey(productId: string, variant?: string): string {
 export const StorefrontModal: React.FC<StorefrontModalProps> = ({
   stall,
   user,
+  userProfile = null,
+  onProfileUpdated,
   defaultPhone = '',
   initialCartItems,
   onClose,
@@ -85,6 +93,9 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
   const [products, setProducts] = useState<Product[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [cart, setCart] = useState<Record<string, CartEntry>>({});
+  const [showAgeModal, setShowAgeModal] = useState(false);
+  const isAdult = userProfile?.isAdultVerified === true;
+  const isMinor = userProfile?.isAdultVerified === false;
   const [reorderApplied, setReorderApplied] = useState(false);
   const [reorderNotice, setReorderNotice] = useState<string | null>(null);
   const [showReviews, setShowReviews] = useState(false);
@@ -183,7 +194,12 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
     for (const item of initialCartItems) {
       const prod = productMap.get(item.productId);
       const hasStock = prod && typeof prod.stock === 'number';
-      if (!prod || !prod.available || (hasStock && (prod.stock ?? 0) <= 0)) {
+      if (
+        !prod ||
+        !prod.available ||
+        (hasStock && (prod.stock ?? 0) <= 0) ||
+        (isProductAgeRestricted(prod) && !isAdult)
+      ) {
         skippedCount++;
         continue;
       }
@@ -219,7 +235,7 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
         'Los productos de tu pedido anterior ya no están disponibles en este momento.'
       );
     }
-  }, [initialCartItems, loadingProducts, products, reorderApplied]);
+  }, [initialCartItems, isAdult, loadingProducts, products, reorderApplied]);
 
   useEffect(() => {
     let active = true;
@@ -356,6 +372,12 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
 
   const updateQty = (productId: string, delta: number, variant?: string) => {
     const targetProduct = productsById.get(productId);
+    if (delta > 0 && targetProduct && isProductAgeRestricted(targetProduct) && !isAdult) {
+      if (!isMinor) {
+        setShowAgeModal(true);
+      }
+      return;
+    }
     const maxStock =
       targetProduct && typeof targetProduct.stock === 'number'
         ? Math.max(0, targetProduct.stock)
@@ -1562,55 +1584,85 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
                       !product.available || (hasStock && maxStock <= 0);
                     const reachedMax =
                       hasStock && totalQtyForProduct >= maxStock;
+                    const isRestricted18 = isProductAgeRestricted(product);
+                    const isBlockedMinor = isRestricted18 && isMinor;
+                    const needsAgeCheck = isRestricted18 && !isAdult && !isMinor;
 
                     return (
                       <div
                         key={product.id}
-                        className="rounded-2xl border border-black/10 bg-white text-[#111815] p-3.5 flex flex-col gap-2.5 shadow-xs hover:shadow-sm transition-shadow"
+                        className={`rounded-2xl border bg-white text-[#111815] p-3.5 flex flex-col gap-2.5 shadow-xs hover:shadow-sm transition-shadow ${
+                          isRestricted18 ? 'border-rose-200' : 'border-black/10'
+                        }`}
                       >
                         <div className="flex gap-3.5 items-start">
-                          <div className="w-20 h-20 rounded-xl bg-stone-100 border border-black/8 overflow-hidden shrink-0 flex items-center justify-center">
+                          <div className="relative w-20 h-20 rounded-xl bg-stone-100 border border-black/8 overflow-hidden shrink-0 flex items-center justify-center">
                             {product.imageUrl ? (
                               <img
                                 src={product.imageUrl}
-                                alt={product.name}
+                                alt={isBlockedMinor ? 'Producto restringido +18' : product.name}
                                 referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
+                                className={`w-full h-full object-cover ${
+                                  isBlockedMinor
+                                    ? 'blur-md scale-110 opacity-60'
+                                    : needsAgeCheck
+                                      ? 'blur-xs opacity-80'
+                                      : ''
+                                }`}
                               />
                             ) : (
                               <ShoppingBag className="w-6 h-6 text-stone-400" />
+                            )}
+                            {isRestricted18 && (
+                              <span className="absolute top-1 left-1 rounded-md bg-rose-700 text-white px-1.5 py-0.5 text-[10px] font-extrabold leading-none shadow-sm">
+                                +18
+                              </span>
+                            )}
+                            {isBlockedMinor && (
+                              <div className="absolute inset-0 flex items-center justify-center bg-rose-950/35">
+                                <Lock className="w-5 h-5 text-white" />
+                              </div>
                             )}
                           </div>
 
                           <div className="flex-1 min-w-0">
                             <div className="flex flex-wrap items-baseline gap-1.5">
                               <p className="font-display font-bold text-sm leading-tight truncate">
-                                {product.name}
+                                {isBlockedMinor ? 'Producto restringido (+18)' : product.name}
                               </p>
-                              {product.category && (
+                              {!isBlockedMinor && product.category && (
                                 <span className="text-[11px] font-semibold text-black/55 truncate">
                                   · {product.category}
                                 </span>
                               )}
                             </div>
                             <p className="text-xs text-black/60 truncate mt-0.5">
-                              {product.presentation}
+                              {isBlockedMinor
+                                ? 'Solo disponible para mayores de 18 años'
+                                : product.presentation}
                             </p>
-                            <div className="flex flex-wrap items-baseline gap-x-2.5 mt-1">
-                              <p
-                                className="font-mono-num text-sm font-extrabold"
-                                style={{ color: innerAccent }}
-                              >
-                                {formatQuetzales(product.price)}
+                            {!isBlockedMinor && (
+                              <div className="flex flex-wrap items-baseline gap-x-2.5 mt-1">
+                                <p
+                                  className="font-mono-num text-sm font-extrabold"
+                                  style={{ color: innerAccent }}
+                                >
+                                  {formatQuetzales(product.price)}
+                                </p>
+                                {hasStock && !isOutOfStock && (
+                                  <span className="font-mono-num text-[11px] font-medium text-black/55">
+                                    Disp: {maxStock}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {isRestricted18 && isAdult && (
+                              <p className="text-[10px] font-semibold text-rose-700 mt-1">
+                                Se solicitará DPI físico al entregar
                               </p>
-                              {hasStock && !isOutOfStock && (
-                                <span className="font-mono-num text-[11px] font-medium text-black/55">
-                                  Disp: {maxStock}
-                                </span>
-                              )}
-                            </div>
+                            )}
 
-                            {hasVariants && !isOutOfStock && (
+                            {!isBlockedMinor && !needsAgeCheck && hasVariants && !isOutOfStock && (
                               <div className="mt-2 flex flex-wrap gap-1">
                                 {variants.map((variant) => {
                                   const isSelected = activeVariant === variant;
@@ -1644,7 +1696,21 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/6">
-                          {isOutOfStock ? (
+                          {isBlockedMinor ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700">
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Bloqueado para menores de 18 años</span>
+                            </span>
+                          ) : needsAgeCheck ? (
+                            <button
+                              type="button"
+                              onClick={() => setShowAgeModal(true)}
+                              className="min-h-[36px] px-3.5 py-1 rounded-xl bg-amber-600 text-xs font-bold text-white hover:bg-amber-700 transition inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Verificar edad (+18)</span>
+                            </button>
+                          ) : isOutOfStock ? (
                             <span className="text-xs font-semibold text-red-700">
                               Agotado
                             </span>
@@ -1690,7 +1756,7 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
                             </div>
                           )}
 
-                          {totalQtyForProduct > qtyForActiveVariant && (
+                          {!isBlockedMinor && !needsAgeCheck && totalQtyForProduct > qtyForActiveVariant && (
                             <span className="text-[10px] font-semibold text-[#124E3F]">
                               {totalQtyForProduct} en carrito
                             </span>
@@ -1947,6 +2013,15 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
           </div>
         );
       })()}
+
+      {showAgeModal && (
+        <AgeVerificationModal
+          user={user}
+          profile={userProfile}
+          onVerified={(updated) => onProfileUpdated?.(updated)}
+          onClose={() => setShowAgeModal(false)}
+        />
+      )}
     </div>
   );
 };

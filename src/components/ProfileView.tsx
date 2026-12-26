@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CreditCard,
   FileCheck2,
+  Lock,
   MapPin,
   MessageCircle,
   Radio,
@@ -38,6 +39,7 @@ import {
 import { compressGalleryImage } from '../utils/imageCompress';
 import { OrderChatDrawer } from './OrderChatDrawer';
 import { OrderReceiptModal } from './OrderReceiptModal';
+import { AgeVerificationModal } from './AgeVerificationModal';
 
 interface ProfileViewProps {
   user: User;
@@ -48,6 +50,7 @@ interface ProfileViewProps {
   onReorder: (order: Order) => void;
   onOpenTenant: (stallId: string) => void;
   onOpenAdmin: () => void;
+  onProfileUpdated?: (patch: Partial<UserProfile>) => void;
   onBack: () => void;
 }
 
@@ -62,9 +65,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onReorder,
   onOpenTenant,
   onOpenAdmin,
+  onProfileUpdated,
   onBack,
 }) => {
   const [phone, setPhone] = useState(profile?.phone || '');
+  const [showAgeModal, setShowAgeModal] = useState(false);
   const [savingPhone, setSavingPhone] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [myOrders, setMyOrders] = useState<Order[]>([]);
@@ -288,7 +293,43 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             Teléfono actualizado correctamente.
           </p>
         )}
+
+        <div className="pt-3 border-t border-[#124E3F]/10 flex flex-wrap items-center justify-between gap-2">
+          {profile?.isAdultVerified === true ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
+              <ShieldCheck className="w-4 h-4" />
+              <span>Mayor de edad (+18) verificado en tu cuenta</span>
+            </span>
+          ) : profile?.isAdultVerified === false ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700">
+              <Lock className="w-4 h-4" />
+              <span>Menor de 18 años — productos +18 bloqueados</span>
+            </span>
+          ) : (
+            <>
+              <span className="text-xs text-[#111815]/65">
+                Edad aún no verificada (requerido solo para productos +18)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAgeModal(true)}
+                className="min-h-[36px] px-3.5 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition cursor-pointer"
+              >
+                Verificar edad
+              </button>
+            </>
+          )}
+        </div>
       </div>
+
+      {showAgeModal && (
+        <AgeVerificationModal
+          user={user}
+          profile={profile}
+          onVerified={(updated) => onProfileUpdated?.(updated)}
+          onClose={() => setShowAgeModal(false)}
+        />
+      )}
 
       {isAdmin && (
         <div className="rounded-3xl border border-[#124E3F]/15 bg-[#E6F2EC]/80 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">

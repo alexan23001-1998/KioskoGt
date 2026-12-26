@@ -28,6 +28,7 @@ export type LivePlanId =
   | 'live_plus_monthly';
 export type LiveRequestStatus = 'pending' | 'approved' | 'rejected';
 export type LiveReportStatus = 'pending' | 'reviewed';
+export type ProductAgeRestriction = 'all' | '18+';
 
 export interface UserProfile {
   uid: string;
@@ -35,6 +36,9 @@ export interface UserProfile {
   email: string;
   photoURL?: string;
   phone?: string;
+  birthDate?: string;
+  isAdultVerified?: boolean;
+  ageVerifiedAt?: Timestamp;
   role: 'user' | 'admin';
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -155,6 +159,7 @@ export interface Product {
   minStock?: number;
   imageUrl: string;
   available: boolean;
+  ageRestriction?: ProductAgeRestriction;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

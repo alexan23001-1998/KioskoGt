@@ -89,3 +89,82 @@ export function assertAllowedCommercialContent(
 
 export const PROHIBITED_POLICY_SHORT =
   'KioskoGT no permite drogas, armas, explosivos, artículos robados, documentos falsos, estafas, contrabando, apuestas ilegales ni contenido adulto ilícito.';
+
+export interface AgeRestrictionDetection {
+  isRestricted: boolean;
+  matchedTerm?: string;
+  reason?: string;
+}
+
+const NON_ALCOHOLIC_EXCEPTIONS =
+  /\b(sin alcohol|cero alcohol|0\s*%?\s*alcohol|0\.0|no alcohol|para cocinar|sabor\s+a\s+(cerveza|vino|ron|whisky)|dulce\s+de\s+vino)\b/;
+
+const AGE_RESTRICTED_PATTERN =
+  /\b(alcohol|alcoholica|alcoholicas|cerveza|cervezas|chela|chelas|gallo|modelo|corona|heineken|stella artois|michelob|brahva|cabro|dorada ice|vino|vinos|tinto|blanco dulce|rosado|espumante|champan|champagne|prosecco|licor|licores|whisky|whiskey|vodka|tequila|ron|zacapa|botran|aguardiente|quetzalteca|ginebra|gin|mezcal|brandy|conac|cognac|sangria|michelada|cigarro|cigarros|cigarrillo|cigarrillos|tabaco|puro|puros|habano|marlboro|pall mall|vape|vapes|vapeador|vapeadores|e-?cig|nicotina|hookah|narguile|shisha)\b/;
+
+export function detectAgeRestrictedProduct(
+  fields: Array<string | undefined | null>
+): AgeRestrictionDetection {
+  const combined = normalizeForModeration(
+    fields.filter((f): f is string => Boolean(f && f.trim())).join(' ')
+  );
+  if (!combined) return { isRestricted: false };
+
+  if (NON_ALCOHOLIC_EXCEPTIONS.test(combined)) {
+    return { isRestricted: false };
+  }
+
+  const match = combined.match(AGE_RESTRICTED_PATTERN);
+  if (match) {
+    return {
+      isRestricted: true,
+      matchedTerm: match[0],
+      reason: `Detectamos "${match[0]}". Por protección a menores, se recomienda marcar este producto como Solo mayores de 18 años (+18).`,
+    };
+  }
+
+  return { isRestricted: false };
+}
+
+export function isProductAgeRestricted(product: {
+  ageRestriction?: 'all' | '18+';
+  name?: string;
+  category?: string;
+  presentation?: string;
+  variantsText?: string;
+}): boolean {
+  if (product.ageRestriction === '18+') return true;
+  if (product.ageRestriction === 'all') {
+    return false;
+  }
+  return detectAgeRestrictedProduct([
+    product.name,
+    product.category,
+    product.presentation,
+    product.variantsText,
+  ]).isRestricted;
+}
+
+export function calculateAgeFromBirthDate(birthDateStr: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDateStr)) return null;
+  const [y, m, d] = birthDateStr.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const birth = new Date(y, m - 1, d);
+  if (
+    birth.getFullYear() !== y ||
+    birth.getMonth() !== m - 1 ||
+    birth.getDate() !== d
+  ) {
+    return null;
+  }
+  const today = new Date();
+  if (birth.getTime() > today.getTime()) return null;
+  let age = today.getFullYear() - y;
+  const monthDiff = today.getMonth() - (m - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) {
+    age--;
+  }
+  if (age < 0 || age > 120) return null;
+  return age;
+}
+
