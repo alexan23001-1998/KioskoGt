@@ -2560,6 +2560,7 @@ export async function adminUpdateStallSubscription(params: {
         businessType: 'none',
         customCategory: '',
         monthlyFee: 0,
+        rentExempt: false,
         logoUrl: '',
         isOpen: false,
         scheduleText: 'Lun - Sáb 7:00 AM - 8:00 PM',
@@ -2625,6 +2626,130 @@ export async function adminUpdateStallSubscription(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
   }
+}
+
+export async function adminSetStallRentExempt(
+  stall: Stall,
+  exempt: boolean
+): Promise<void> {
+  const bizType: RentableBusinessType =
+    stall.businessType === 'none' ? 'tienda' : stall.businessType;
+  const restoredFee = BUSINESS_PLANS[bizType].monthlyFee;
+  const nextDue = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+  const payload: Record<string, unknown> = exempt
+    ? {
+        rentExempt: true,
+        monthlyFee: 0,
+        subscriptionStatus: 'active',
+        nextPaymentDueAt: null,
+        isOpen: true,
+        updatedAt: serverTimestamp(),
+      }
+    : {
+        rentExempt: false,
+        monthlyFee: restoredFee,
+        nextPaymentDueAt: Timestamp.fromDate(nextDue),
+        updatedAt: serverTimestamp(),
+      };
+
+  try {
+    await updateDoc(doc(db, 'stalls', stall.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+  }
+}
+
+export async function adminEnsureMarketSanJudas(
+  stalls: Stall[],
+  adminUser: User
+): Promise<Stall> {
+  const existingSanJudas = stalls.find(
+    (s) => s.businessName.trim().toLowerCase() === 'market san judas'
+  );
+  if (existingSanJudas) {
+    await adminSetStallRentExempt(existingSanJudas, true);
+    return {
+      ...existingSanJudas,
+      rentExempt: true,
+      monthlyFee: 0,
+      subscriptionStatus: 'active',
+      nextPaymentDueAt: null,
+      isOpen: true,
+    };
+  }
+
+  const availableIn36 = stalls.filter(
+    (s) => s.occupancyStatus === 'available' && s.stallNumber <= 36
+  );
+  const targetStall =
+    availableIn36.find((s) => s.stallNumber === 36) ||
+    availableIn36[availableIn36.length - 1] ||
+    stalls.find((s) => s.occupancyStatus === 'available');
+
+  if (!targetStall) {
+    throw new Error(
+      'No hay casillas disponibles. Libera una o crea una casilla nueva primero.'
+    );
+  }
+
+  const qrToken = generateUniqueQrToken(targetStall.stallNumber);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'stalls', targetStall.id), {
+    occupancyStatus: 'occupied',
+    subscriptionStatus: 'active',
+    ownerId: adminUser.uid,
+    businessName: 'Market San Judas',
+    businessType: 'tienda',
+    customCategory: '',
+    monthlyFee: 0,
+    rentExempt: true,
+    isOpen: true,
+    scheduleText: 'Lun - Dom 7:00 AM - 9:00 PM',
+    deliveryType: 'free',
+    deliveryFee: 0,
+    deliveryWorkersCount: 1,
+    allowPickup: true,
+    paymentMethods: ['Efectivo contra entrega', 'Transferencia bancaria', 'Zigi / Fri'],
+    themeColor: '#FFFFFF',
+    accentColor: '#124E3F',
+    textColor: '#111815',
+    publicZone: `Casilla #${targetStall.stallNumber}`,
+    qrToken,
+    lastPaymentId: null,
+    activatedAt: serverTimestamp(),
+    nextPaymentDueAt: null,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'stalls', targetStall.id, 'private', 'contact'), {
+    stallId: targetStall.id,
+    ownerId: adminUser.uid,
+    managerName: (adminUser.displayName || 'Market San Judas').slice(0, 100),
+    phone: '5555-0100',
+    address: 'Plaza KioskoGT · Market San Judas',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stalls/${targetStall.id}`);
+  }
+
+  return {
+    ...targetStall,
+    occupancyStatus: 'occupied',
+    subscriptionStatus: 'active',
+    ownerId: adminUser.uid,
+    businessName: 'Market San Judas',
+    businessType: 'tienda',
+    monthlyFee: 0,
+    rentExempt: true,
+    isOpen: true,
+    nextPaymentDueAt: null,
+  };
 }
 
 export async function adminCreateAvailableStall(
@@ -2754,6 +2879,7 @@ export async function adminSeedMarketplace(adminUid: string): Promise<void> {
     type: 'none' | 'ambulante' | 'tienda' | 'abarroteria' | 'distribuidora' | 'otro';
     custom: string;
     fee: number;
+    rentExempt?: boolean;
     logo: string;
     open: boolean;
     delType: 'free' | 'paid';
@@ -2947,6 +3073,23 @@ export async function adminSeedMarketplace(adminUid: string): Promise<void> {
         },
       ],
     },
+    {
+      num: 36,
+      occ: 'occupied',
+      sub: 'active',
+      name: 'Market San Judas',
+      type: 'tienda',
+      custom: '',
+      fee: 0,
+      rentExempt: true,
+      logo: '/src/assets/images/tienda_barrio_logo_1797458675443.jpg',
+      open: true,
+      delType: 'free',
+      delFee: 0,
+      theme: '#FFFFFF',
+      accent: '#124E3F',
+      due: null,
+    },
   ];
 
   for (let i = 1; i <= 36; i++) {
@@ -2963,6 +3106,7 @@ export async function adminSeedMarketplace(adminUid: string): Promise<void> {
         businessType: p.type,
         customCategory: p.custom,
         monthlyFee: p.fee,
+        rentExempt: Boolean(p.rentExempt),
         logoUrl: p.logo,
         isOpen: p.open,
         scheduleText: 'Lun - Dom 7:00 AM - 8:30 PM',

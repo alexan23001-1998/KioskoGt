@@ -1027,7 +1027,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         ? 'En revisión Zigi'
                         : state === 'suspended'
                           ? 'Suspendida'
-                          : 'Activa'}
+                          : stall.rentExempt
+                            ? 'Activa · Sin renta'
+                            : 'Activa'}
                     </p>
                   </div>
                   <button

@@ -41,11 +41,13 @@ import {
   adminCreateAvailableStall,
   adminCreateAvailableStallsBatch,
   adminCreateDemoBusiness,
+  adminEnsureMarketSanJudas,
   adminGrantOrRevokeLivePlan,
   adminRejectLivePlanRequest,
   adminRejectPayment,
   adminResolveLiveReport,
   adminReviewUserIdentity,
+  adminSetStallRentExempt,
   adminUpdateStallSubscription,
   getStallPrivateContact,
   subscribeAllLivePlanRequestsAdmin,
@@ -383,6 +385,60 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const hasMarketSanJudasExempt = useMemo(
+    () =>
+      stalls.some(
+        (s) =>
+          s.businessName.trim().toLowerCase() === 'market san judas' &&
+          Boolean(s.rentExempt)
+      ),
+    [stalls]
+  );
+
+  const handleActivateMarketSanJudas = async () => {
+    setErrorMsg(null);
+    setFeedback(null);
+    setBusyId('market-san-judas');
+    try {
+      const result = await adminEnsureMarketSanJudas(stalls, user);
+      setLastCreatedDemoId(result.id);
+      setFeedback(
+        `Market San Judas quedó activo en la Casilla #${result.stallNumber} exento de pago de renta (Q0.00/mes, sin vencimiento).`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo configurar Market San Judas.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleRentExempt = async (stall: Stall) => {
+    setErrorMsg(null);
+    setFeedback(null);
+    const nextExempt = !stall.rentExempt;
+    setBusyId(`exempt-${stall.id}`);
+    try {
+      await adminSetStallRentExempt(stall, nextExempt);
+      setFeedback(
+        nextExempt
+          ? `${stall.businessName || `Casilla #${stall.stallNumber}`} quedó exenta de cobro de renta.`
+          : `Se reactivó el cobro mensual en ${stall.businessName || `Casilla #${stall.stallNumber}`}.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo actualizar la exención de renta.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -406,6 +462,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <Sparkles className="w-4 h-4" />
               <span>
                 {seeding ? 'Inicializando...' : 'Inicializar 36 casillas'}
+              </span>
+            </button>
+          )}
+          {stalls.length > 0 && !hasMarketSanJudasExempt && (
+            <button
+              type="button"
+              onClick={() => void handleActivateMarketSanJudas()}
+              disabled={busyId !== null}
+              className="inline-flex items-center gap-2 rounded-2xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 transition cursor-pointer shadow-xs disabled:opacity-60"
+            >
+              <Store className="w-4 h-4 text-[#FCD34D]" />
+              <span>
+                {busyId === 'market-san-judas'
+                  ? 'Activando...'
+                  : 'Activar Market San Judas (Sin renta)'}
               </span>
             </button>
           )}
@@ -1008,9 +1079,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           stall.businessType,
                           stall.customCategory
                         )}{' '}
-                        · Cuota: {formatQuetzales(stall.monthlyFee)}/mes ·
-                        Activación: {formatShortDate(stall.activatedAt)} ·
-                        Vencimiento: {formatShortDate(stall.nextPaymentDueAt)}
+                        {stall.rentExempt
+                          ? '· Exenta de renta (Q0.00/mes) · Sin vencimiento'
+                          : `· Cuota: ${formatQuetzales(stall.monthlyFee)}/mes · Activación: ${formatShortDate(stall.activatedAt)} · Vencimiento: ${formatShortDate(stall.nextPaymentDueAt)}`}
                       </p>
                     )}
 
@@ -1051,35 +1122,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         Ver contacto
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void adminUpdateStallSubscription({
-                            stallId: stall.id,
-                            subscriptionStatus: 'active',
-                            daysOffsetFromNow: 30,
-                          })
-                        }
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 hover:bg-emerald-800 transition cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Renovar +30d</span>
-                      </button>
+                      {!stall.rentExempt && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void adminUpdateStallSubscription({
+                                stallId: stall.id,
+                                subscriptionStatus: 'active',
+                                daysOffsetFromNow: 30,
+                              })
+                            }
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 hover:bg-emerald-800 transition cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Renovar +30d</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void adminUpdateStallSubscription({
+                                stallId: stall.id,
+                                subscriptionStatus: 'active',
+                                daysOffsetFromNow: -4,
+                              })
+                            }
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold flex items-center gap-1 hover:bg-amber-700 transition cursor-pointer"
+                            title="Poner fecha de pago hace 4 días para probar suspensión automática"
+                          >
+                            <CalendarClock className="w-3.5 h-3.5" />
+                            <span>Simular &gt;3d atraso</span>
+                          </button>
+                        </>
+                      )}
 
                       <button
                         type="button"
-                        onClick={() =>
-                          void adminUpdateStallSubscription({
-                            stallId: stall.id,
-                            subscriptionStatus: 'active',
-                            daysOffsetFromNow: -4,
-                          })
-                        }
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold flex items-center gap-1 hover:bg-amber-700 transition cursor-pointer"
-                        title="Poner fecha de pago hace 4 días para probar suspensión automática"
+                        disabled={busyId === `exempt-${stall.id}`}
+                        onClick={() => void handleToggleRentExempt(stall)}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+                          stall.rentExempt
+                            ? 'border-[#124E3F]/20 bg-[#E6F2EC] text-[#124E3F] hover:bg-[#D5E8DF]'
+                            : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50'
+                        }`}
                       >
-                        <CalendarClock className="w-3.5 h-3.5" />
-                        <span>Simular &gt;3d atraso</span>
+                        {stall.rentExempt ? 'Cobrar renta' : 'Exonerar renta'}
                       </button>
 
                       <button

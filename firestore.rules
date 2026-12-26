@@ -166,7 +166,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'stallNumber', 'isPublicListing', 'occupancyStatus', 'subscriptionStatus',
-          'ownerId', 'businessName', 'businessType', 'customCategory', 'monthlyFee',
+          'ownerId', 'businessName', 'businessType', 'customCategory', 'monthlyFee', 'rentExempt',
           'logoUrl', 'isOpen', 'scheduleText', 'deliveryType', 'deliveryFee',
           'deliveryWorkersCount', 'allowPickup', 'minOrderAmount', 'coverageZones',
           'estimatedDeliveryText', 'paymentMethods', 'paymentQrs', 'bankAccounts',
@@ -188,6 +188,7 @@ service cloud.firestore {
         && data.businessType in ['none', 'ambulante', 'tienda', 'abarroteria', 'distribuidora', 'otro']
         && data.customCategory is string && data.customCategory.size() <= 60
         && (data.monthlyFee is int || data.monthlyFee is float) && data.monthlyFee >= 0 && data.monthlyFee <= 10000
+        && (!('rentExempt' in data) || data.rentExempt is bool)
         && data.logoUrl is string && data.logoUrl.size() <= 65000
         && data.isOpen is bool
         && data.scheduleText is string && data.scheduleText.size() <= 120

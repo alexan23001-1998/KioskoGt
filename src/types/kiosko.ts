@@ -75,6 +75,7 @@ export interface Stall {
   businessType: BusinessType;
   customCategory: string;
   monthlyFee: number;
+  rentExempt?: boolean;
   logoUrl: string;
   isOpen: boolean;
   scheduleText: string;
@@ -544,6 +545,7 @@ export function getDaysOverdue(nextPaymentDueAt?: Timestamp | null): number {
 export function getEffectiveSubscriptionState(stall: Stall): SubscriptionStatus {
   if (stall.occupancyStatus !== 'occupied') return 'none';
   if (stall.subscriptionStatus === 'suspended') return 'suspended';
+  if (stall.rentExempt) return 'active';
   const overdueDays = getDaysOverdue(stall.nextPaymentDueAt);
   if (overdueDays > 3) return 'suspended';
   if (overdueDays >= 1) return 'overdue';

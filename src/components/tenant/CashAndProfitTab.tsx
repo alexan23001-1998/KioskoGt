@@ -216,7 +216,11 @@ export const CashAndProfitTab: React.FC<CashAndProfitTabProps> = ({
       0
     );
 
-    const stallRent = stall.monthlyFee > 0 ? stall.monthlyFee : 300;
+    const stallRent = stall.rentExempt
+      ? 0
+      : stall.monthlyFee > 0
+        ? stall.monthlyFee
+        : 300;
     const totalRevenue = appRevenue + walkInRevenue;
     const totalCosts = estimatedCogs + operationalExpenses + stallRent;
     const netProfit = totalRevenue - totalCosts;
@@ -236,7 +240,7 @@ export const CashAndProfitTab: React.FC<CashAndProfitTabProps> = ({
       profitMargin,
       monthExpensesList,
     };
-  }, [selectedMonth, orders, products, closings, expenses, stall.monthlyFee]);
+  }, [selectedMonth, orders, products, closings, expenses, stall.monthlyFee, stall.rentExempt]);
 
   const handleSaveClosing = async (e: React.FormEvent) => {
     e.preventDefault();

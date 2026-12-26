@@ -13,7 +13,12 @@ export interface RentReminderInfo {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const getRentReminderInfo = (stall: Stall | null | undefined): RentReminderInfo => {
-  if (!stall || stall.occupancyStatus !== 'occupied' || stall.subscriptionStatus === 'none') {
+  if (
+    !stall ||
+    stall.occupancyStatus !== 'occupied' ||
+    stall.subscriptionStatus === 'none' ||
+    stall.rentExempt
+  ) {
     return {
       level: 'ok',
       daysRemaining: null,

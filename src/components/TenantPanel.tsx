@@ -307,6 +307,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
 
     if (
       selectedStall.occupancyStatus === 'occupied' &&
+      !selectedStall.rentExempt &&
       selectedStall.subscriptionStatus !== 'suspended' &&
       getDaysOverdue(selectedStall.nextPaymentDueAt) > 3
     ) {
@@ -975,6 +976,18 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
           <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-950">
             Tu alquiler está pendiente de validación de pago Zigi por el administrador. Cuando sea aprobado, se liberará toda la gestión de tu tienda.
           </div>
+        ) : selectedStall.rentExempt ? (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-emerald-950">
+            <div className="space-y-0.5 text-xs sm:text-sm">
+              <p className="flex items-center gap-1.5 font-bold">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+                <span>Suscripción: Exenta de renta (Q0.00/mes)</span>
+              </p>
+              <p className="opacity-80 text-xs">
+                Esta casilla no paga alquiler mensual y permanece activa sin vencimiento.
+              </p>
+            </div>
+          </div>
         ) : (
           <div
             className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -1017,7 +1030,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
           </div>
         )}
 
-        {showRenewalForm && isOwnerMode && (
+        {showRenewalForm && isOwnerMode && !selectedStall.rentExempt && (
           <form
             onSubmit={handleRenewalSubmit}
             className="rounded-2xl border border-[#124E3F]/15 bg-[#E6F2EC]/65 p-4 sm:p-5 space-y-4"
