@@ -3,9 +3,9 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "com.kioskogt.app",
+      "package_name": "app.run.us_east1.kioskogt_702269170072.twa",
       "sha256_cert_fingerprints": [
-        "REEMPLAZA_CON_TU_SHA256_DE_PWABUILDER_O_PLAY_CONSOLE"
+        "08:7B:53:AE:92:65:4C:30:0F:A6:8A:4C:AF:2E:DD:62:89:1A:8F:20:93:44:77:5F:79:91:43:64:51:87:36:22"
       ]
     }
   }
