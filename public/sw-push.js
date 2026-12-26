@@ -1,4 +1,37 @@
-/* KioskoGT Service Worker Push & Notification Handlers */
+/* KioskoGT Service Worker Push, Background Sync & Heads-Up Notification Handlers */
+
+function buildNotificationOptions(payload) {
+  const icon = '/pwa-192x192.png';
+  const isUrgent = Boolean(payload && payload.urgent);
+  return {
+    body: (payload && payload.body) || 'Tienes una nueva actualización en KioskoGT.',
+    icon,
+    badge: icon,
+    tag: (payload && payload.tag) || 'kioskogt-general',
+    renotify: true,
+    silent: false,
+    requireInteraction: isUrgent,
+    timestamp: Date.now(),
+    vibrate: isUrgent ? [240, 100, 240, 100, 240] : [160, 80, 160],
+    actions: [{ action: 'open', title: 'Abrir KioskoGT' }],
+    data: { url: (payload && payload.url) || '/' },
+  };
+}
+
+function updateBadgeCount(increment) {
+  try {
+    if (
+      self.navigator &&
+      typeof self.navigator.setAppBadge === 'function' &&
+      increment
+    ) {
+      return self.navigator.setAppBadge();
+    }
+  } catch {
+    // Ignore unsupported badge API
+  }
+  return Promise.resolve();
+}
 
 self.addEventListener('push', (event) => {
   let payload = {
@@ -6,6 +39,7 @@ self.addEventListener('push', (event) => {
     body: 'Tienes una nueva actualización en KioskoGT.',
     url: '/',
     tag: 'kioskogt-general',
+    urgent: true,
   };
 
   if (event.data) {
@@ -17,6 +51,7 @@ self.addEventListener('push', (event) => {
           body: parsed.body || payload.body,
           url: parsed.url || payload.url,
           tag: parsed.tag || payload.tag,
+          urgent: parsed.urgent !== false,
         };
       }
     } catch {
@@ -28,15 +63,13 @@ self.addEventListener('push', (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
-      tag: payload.tag,
-      renotify: true,
-      vibrate: [120, 60, 120],
-      data: { url: payload.url || '/' },
-    })
+    Promise.all([
+      self.registration.showNotification(
+        payload.title,
+        buildNotificationOptions(payload)
+      ),
+      updateBadgeCount(true),
+    ])
   );
 });
 
@@ -46,27 +79,38 @@ self.addEventListener('notificationclick', (event) => {
     (event.notification.data && event.notification.data.url) || '/';
 
   event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clientList) => {
-        for (const client of clientList) {
-          if ('focus' in client) {
-            try {
-              const absoluteTarget = new URL(targetUrl, self.location.origin).href;
-              if (client.url !== absoluteTarget && 'navigate' in client) {
-                client.navigate(absoluteTarget).catch(() => {});
-              }
-            } catch {
-              // Ignore invalid URL
-            }
-            return client.focus();
+    Promise.all([
+      (async () => {
+        try {
+          if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+            await self.navigator.clearAppBadge();
           }
+        } catch {
+          // Ignore
         }
-        if (self.clients.openWindow) {
-          return self.clients.openWindow(targetUrl);
-        }
-        return undefined;
-      })
+      })(),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientList) => {
+          for (const client of clientList) {
+            if ('focus' in client) {
+              try {
+                const absoluteTarget = new URL(targetUrl, self.location.origin).href;
+                if (client.url !== absoluteTarget && 'navigate' in client) {
+                  client.navigate(absoluteTarget).catch(() => {});
+                }
+              } catch {
+                // Ignore invalid URL
+              }
+              return client.focus();
+            }
+          }
+          if (self.clients.openWindow) {
+            return self.clients.openWindow(targetUrl);
+          }
+          return undefined;
+        }),
+    ])
   );
 });
 
@@ -81,22 +125,41 @@ self.addEventListener('message', (event) => {
 
   if (data.type === 'SHOW_NOTIFICATION') {
     const title = data.title || 'KioskoGT';
-    const body = data.body || '';
-    const url = data.url || '/';
-    const tag = data.tag || `kioskogt-${Date.now()}`;
     event.waitUntil(
-      self.registration.showNotification(title, {
-        body,
-        icon: '/pwa-192x192.png',
-        badge: '/pwa-192x192.png',
-        tag,
-        vibrate: [120, 60, 120],
-        data: { url },
+      Promise.all([
+        self.registration.showNotification(
+          title,
+          buildNotificationOptions({
+            body: data.body || '',
+            url: data.url || '/',
+            tag: data.tag || `kioskogt-${Date.now()}`,
+            urgent: Boolean(data.urgent),
+          })
+        ),
+        updateBadgeCount(true),
+      ])
+    );
+  }
+});
+
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'kioskogt-bg-sync') {
+    event.waitUntil(Promise.resolve());
+  }
+});
+
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'kioskogt-bg-sync') {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        clients.forEach((client) => {
+          client.postMessage({ type: 'BACKGROUND_SYNC_PING' });
+        });
       })
     );
   }
 });
 
 self.addEventListener('pushsubscriptionchange', () => {
-  // Placeholder listener so browsers can cleanly handle subscription rotation
+  // Ready for future Web Push / FCM subscription rotation
 });

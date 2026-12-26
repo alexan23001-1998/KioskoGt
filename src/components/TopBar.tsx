@@ -1,14 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, Menu, Volume2, VolumeX } from 'lucide-react';
+import { Bell, BellOff, Menu, Sun, Volume2, VolumeX } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   getBrowserNotificationPermission,
   isPushAlertsEnabled,
   isSoundAlertsEnabled,
+  isWakeLockSupported,
   playNewOrderSound,
   requestBrowserNotificationPermission,
   sendTestPushNotification,
   setPushAlertsEnabled,
+  setScreenWakeLock,
   setSoundAlertsEnabled,
 } from '../utils/alerts';
 
@@ -29,8 +31,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [perm, setPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     getBrowserNotificationPermission()
   );
+  const [wakeOn, setWakeOn] = useState(false);
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+
+  const toggleWake = async () => {
+    const next = !wakeOn;
+    const active = await setScreenWakeLock(next);
+    setWakeOn(active);
+    setPushFeedback(
+      active
+        ? 'Pantalla activa mientras tengas KioskoGT abierta (ideal en turno).'
+        : 'Modo de pantalla activa desactivado.'
+    );
+  };
 
   useEffect(() => {
     if (!alertsOpen) return;
@@ -240,7 +254,37 @@ export const TopBar: React.FC<TopBarProps> = ({
                   >
                     Probar sonido de alerta
                   </button>
+
+                  {isWakeLockSupported() && (
+                    <button
+                      type="button"
+                      onClick={() => void toggleWake()}
+                      className="w-full min-h-[40px] rounded-xl border border-[#124E3F]/15 px-3 py-2 flex items-center justify-between text-xs font-bold hover:bg-[#F4F7F4] transition cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Sun
+                          className={`w-4 h-4 ${
+                            wakeOn ? 'text-amber-500' : 'text-[#111815]/50'
+                          }`}
+                        />
+                        <span>Mantener pantalla activa</span>
+                      </span>
+                      <span
+                        className={
+                          wakeOn ? 'text-emerald-700' : 'text-[#111815]/50'
+                        }
+                      >
+                        {wakeOn ? 'Activa' : 'No'}
+                      </span>
+                    </button>
+                  )}
                 </div>
+
+                {pushOn && perm === 'granted' && (
+                  <p className="text-[10px] text-[#111815]/60 leading-snug border-t border-[#124E3F]/10 pt-2">
+                    Para recibir alertas flotantes fuera de la app en Android: Ajustes → Apps → KioskoGT → Batería → <strong>Sin restricciones</strong> y activa notificaciones emergentes.
+                  </p>
+                )}
               </div>
             )}
           </div>

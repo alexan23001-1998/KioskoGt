@@ -91,6 +91,7 @@ export function useOrderAlerts(params: {
           showBrowserNotification(title, body, {
             tag: `owner-order-${order.id}`,
             url: '/',
+            urgent: true,
           });
           pushToast({
             id: `owner-${order.id}-${Date.now()}`,

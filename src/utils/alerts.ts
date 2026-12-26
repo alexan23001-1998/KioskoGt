@@ -138,6 +138,45 @@ export function playOrderUpdateSound(): void {
 export interface NotificationOptionsLite {
   url?: string;
   tag?: string;
+  urgent?: boolean;
+}
+
+function bumpAppBadge(): void {
+  try {
+    const nav = navigator as Navigator & { setAppBadge?: () => Promise<void> };
+    if (typeof nav.setAppBadge === 'function') {
+      void nav.setAppBadge().catch(() => {});
+    }
+  } catch {
+    // Ignore unsupported badge API
+  }
+}
+
+export function clearAppBadge(): void {
+  try {
+    const nav = navigator as Navigator & { clearAppBadge?: () => Promise<void> };
+    if (typeof nav.clearAppBadge === 'function') {
+      void nav.clearAppBadge().catch(() => {});
+    }
+  } catch {
+    // Ignore unsupported badge API
+  }
+}
+
+async function getActiveSWRegistration(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing) return existing;
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2000)),
+    ]);
+  } catch {
+    return null;
+  }
 }
 
 async function displayNotificationViaSW(
@@ -145,27 +184,33 @@ async function displayNotificationViaSW(
   body: string,
   options?: NotificationOptionsLite
 ): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+  const registration = await getActiveSWRegistration();
+  if (!registration || typeof registration.showNotification !== 'function') {
     return false;
   }
   try {
-    const registration = await navigator.serviceWorker.getRegistration();
-    if (!registration || typeof registration.showNotification !== 'function') {
-      return false;
-    }
+    const isUrgent = Boolean(options?.urgent);
     const notifOptions: NotificationOptions & {
       renotify?: boolean;
+      silent?: boolean;
       vibrate?: number[];
+      timestamp?: number;
+      actions?: Array<{ action: string; title: string }>;
     } = {
       body,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
       tag: options?.tag || `kiosk-${Date.now()}`,
       renotify: true,
-      vibrate: [120, 60, 120],
+      silent: false,
+      requireInteraction: isUrgent,
+      timestamp: Date.now(),
+      vibrate: isUrgent ? [240, 100, 240, 100, 240] : [160, 80, 160],
+      actions: [{ action: 'open', title: 'Abrir KioskoGT' }],
       data: { url: options?.url || '/' },
     };
     await registration.showNotification(title, notifOptions);
+    bumpAppBadge();
     return true;
   } catch {
     return false;
@@ -194,7 +239,9 @@ export function showBrowserNotification(
         icon: '/pwa-192x192.png',
         badge: '/pwa-192x192.png',
         tag: options?.tag || `kiosk-${Date.now()}`,
+        requireInteraction: Boolean(options?.urgent),
       });
+      bumpAppBadge();
     } catch {
       // Sandboxed iframe or unsupported environment
     }
@@ -218,10 +265,12 @@ export async function sendTestPushNotification(): Promise<
   }
   setPushAlertsEnabled(true);
   const title = 'KioskoGT · Notificaciones activas';
-  const body = 'Recibirás avisos de pedidos y actualizaciones en tiempo real.';
+  const body =
+    'Recibirás avisos flotantes de pedidos y actualizaciones incluso fuera de la app.';
   const shownBySW = await displayNotificationViaSW(title, body, {
     tag: 'kioskogt-test',
     url: '/',
+    urgent: true,
   });
   if (!shownBySW) {
     try {
@@ -236,4 +285,35 @@ export async function sendTestPushNotification(): Promise<
     }
   }
   return 'sent';
+}
+
+type WakeLockSentinelLike = {
+  release: () => Promise<void>;
+  released: boolean;
+};
+
+let activeWakeLock: WakeLockSentinelLike | null = null;
+
+export function isWakeLockSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+}
+
+export async function setScreenWakeLock(enabled: boolean): Promise<boolean> {
+  if (!isWakeLockSupported()) return false;
+  try {
+    if (!enabled) {
+      if (activeWakeLock && !activeWakeLock.released) {
+        await activeWakeLock.release();
+      }
+      activeWakeLock = null;
+      return false;
+    }
+    const nav = navigator as Navigator & {
+      wakeLock: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+    };
+    activeWakeLock = await nav.wakeLock.request('screen');
+    return true;
+  } catch {
+    return false;
+  }
 }
