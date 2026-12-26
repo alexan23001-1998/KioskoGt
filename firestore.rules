@@ -167,6 +167,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'stallNumber', 'isPublicListing', 'occupancyStatus', 'subscriptionStatus',
           'ownerId', 'businessName', 'businessType', 'customCategory', 'monthlyFee', 'rentExempt',
+          'pendingOwnerEmail', 'claimedOwnerEmail', 'ownershipClaimed',
           'logoUrl', 'isOpen', 'scheduleText', 'deliveryType', 'deliveryFee',
           'deliveryWorkersCount', 'allowPickup', 'minOrderAmount', 'coverageZones',
           'estimatedDeliveryText', 'paymentMethods', 'paymentQrs', 'bankAccounts',
@@ -189,6 +190,9 @@ service cloud.firestore {
         && data.customCategory is string && data.customCategory.size() <= 60
         && (data.monthlyFee is int || data.monthlyFee is float) && data.monthlyFee >= 0 && data.monthlyFee <= 10000
         && (!('rentExempt' in data) || data.rentExempt is bool)
+        && (!('pendingOwnerEmail' in data) || (data.pendingOwnerEmail is string && data.pendingOwnerEmail.size() <= 180))
+        && (!('claimedOwnerEmail' in data) || (data.claimedOwnerEmail is string && data.claimedOwnerEmail.size() <= 180))
+        && (!('ownershipClaimed' in data) || data.ownershipClaimed is bool)
         && data.logoUrl is string && data.logoUrl.size() <= 65000
         && data.isOpen is bool
         && data.scheduleText is string && data.scheduleText.size() <= 120
@@ -841,6 +845,29 @@ service cloud.firestore {
               )
             )
           )
+          ||
+          // Action G: Designated Gmail owner claims full ownership ONLY for Market San Judas
+          (
+            existing().businessName == 'Market San Judas'
+            && existing().rentExempt == true
+            && existing().occupancyStatus == 'occupied'
+            && 'pendingOwnerEmail' in existing()
+            && existing().pendingOwnerEmail is string
+            && existing().pendingOwnerEmail.size() >= 10
+            && request.auth.token.email_verified == true
+            && request.auth.token.email.lower() == existing().pendingOwnerEmail
+            && incoming().ownerId == request.auth.uid
+            && incoming().pendingOwnerEmail == ''
+            && incoming().claimedOwnerEmail == request.auth.token.email.lower()
+            && incoming().ownershipClaimed == true
+            && incoming().rentExempt == existing().rentExempt
+            && incoming().businessName == existing().businessName
+            && incoming().occupancyStatus == existing().occupancyStatus
+            && incoming().subscriptionStatus == existing().subscriptionStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerId', 'pendingOwnerEmail', 'claimedOwnerEmail', 'ownershipClaimed', 'updatedAt'
+            ])
+          )
         );
 
       allow delete: if isValidId(stallId) && isAdmin();
@@ -873,23 +900,52 @@ service cloud.firestore {
           && isValidId(docId)
           && isEmailVerified()
           && incoming().stallId == existing().stallId
-          && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && existing().ownerId == request.auth.uid
           && (
             (
-              docId == 'contact'
-              && isValidStallContact(incoming())
-              && incoming().diff(existing()).affectedKeys().hasOnly(['managerName', 'phone', 'address', 'updatedAt'])
+              incoming().ownerId == existing().ownerId
+              && existing().ownerId == request.auth.uid
+              && (
+                (
+                  docId == 'contact'
+                  && isValidStallContact(incoming())
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['managerName', 'phone', 'address', 'updatedAt'])
+                )
+                || (
+                  docId == 'security'
+                  && isValidStallSecurity(incoming())
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['ownerPinHash', 'updatedAt'])
+                )
+              )
             )
             || (
-              docId == 'security'
-              && isValidStallSecurity(incoming())
-              && incoming().diff(existing()).affectedKeys().hasOnly(['ownerPinHash', 'updatedAt'])
+              isStallOwner(stallId)
+              && getStall(stallId).businessName == 'Market San Judas'
+              && getStall(stallId).rentExempt == true
+              && incoming().ownerId == request.auth.uid
+              && (
+                (
+                  docId == 'contact'
+                  && isValidStallContact(incoming())
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'managerName', 'phone', 'address', 'updatedAt'])
+                )
+                || (
+                  docId == 'security'
+                  && isValidStallSecurity(incoming())
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'ownerPinHash', 'updatedAt'])
+                )
+              )
             )
           );
-        allow delete: if isValidId(stallId) && isValidId(docId) && isEmailVerified() && (docId == 'contact' && isAdmin());
+        allow delete: if isValidId(stallId)
+          && isValidId(docId)
+          && isEmailVerified()
+          && isAdmin()
+          && (
+            docId == 'contact'
+            || (docId == 'security' && getStall(stallId).businessName == 'Market San Judas' && getStall(stallId).rentExempt == true)
+          );
       }
 
       // 3b. Products Subcollection (Active storefront read; Owner-only management)

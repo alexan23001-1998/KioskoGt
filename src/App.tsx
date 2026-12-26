@@ -4,12 +4,13 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Bell, X } from 'lucide-react';
+import { AlertTriangle, Bell, Store, X } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from './firebase';
 import {
   ADMIN_EMAIL,
   getEffectiveSubscriptionState,
+  isMarketSanJudas,
   type Order,
   type OrderItem,
   type Stall,
@@ -18,6 +19,7 @@ import {
 import {
   adminEnsureMinimumStalls,
   adminSeedMarketplace,
+  claimMarketSanJudasOwnership,
   ensureUserProfile,
   subscribeStalls,
 } from './services/kioskoService';
@@ -231,6 +233,42 @@ function KioskoAppContent() {
       user ? stalls.filter((s) => s.ownerId && s.ownerId === user.uid) : [],
     [stalls, user]
   );
+
+  const [claimingSanJudas, setClaimingSanJudas] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+
+  const claimableSanJudas = useMemo(() => {
+    if (!user || !user.emailVerified || !user.email) return null;
+    const email = user.email.trim().toLowerCase();
+    return (
+      stalls.find(
+        (s) =>
+          isMarketSanJudas(s) &&
+          !s.ownershipClaimed &&
+          Boolean(s.pendingOwnerEmail) &&
+          s.pendingOwnerEmail!.trim().toLowerCase() === email
+      ) || null
+    );
+  }, [stalls, user]);
+
+  const handleClaimSanJudas = async () => {
+    if (!user || !claimableSanJudas) return;
+    setClaimingSanJudas(true);
+    setClaimError(null);
+    try {
+      await claimMarketSanJudasOwnership(claimableSanJudas, user);
+      setTenantInitialStallId(claimableSanJudas.id);
+      setActiveView('tenant');
+    } catch (err) {
+      setClaimError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo activar tu acceso a Market San Judas.'
+      );
+    } finally {
+      setClaimingSanJudas(false);
+    }
+  };
 
   const { toast: alertToast, dismissToast } = useOrderAlerts({
     userId: user?.uid || null,
@@ -447,6 +485,40 @@ function KioskoAppContent() {
               className="p-1 rounded-lg hover:bg-black/10 transition cursor-pointer"
             >
               <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {claimableSanJudas && (
+        <div className="mx-auto max-w-6xl w-full px-4 pt-3">
+          <div className="rounded-2xl border border-[#124E3F]/25 bg-[#E6F2EC] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[#124E3F] text-[#FCD34D] flex items-center justify-center shrink-0">
+                <Store className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-display text-sm sm:text-base font-extrabold text-[#111815]">
+                  ¡Bienvenido! Eres el dueño de Market San Judas
+                </p>
+                <p className="text-xs text-[#111815]/75 mt-0.5">
+                  Tu correo {user?.email} está asignado a la Casilla #
+                  {claimableSanJudas.stallNumber} (sin cobro de renta). Toca para activar tu acceso total.
+                </p>
+                {claimError && (
+                  <p className="text-xs font-bold text-red-700 mt-1">
+                    {claimError}
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={claimingSanJudas}
+              onClick={() => void handleClaimSanJudas()}
+              className="min-h-[42px] px-5 rounded-xl bg-[#124E3F] text-[#FCD34D] text-xs sm:text-sm font-bold hover:bg-[#0C3A2E] transition cursor-pointer shrink-0 disabled:opacity-60 shadow-xs"
+            >
+              {claimingSanJudas ? 'Activando...' : 'Activar acceso total'}
             </button>
           </div>
         </div>

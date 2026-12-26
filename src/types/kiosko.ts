@@ -76,6 +76,9 @@ export interface Stall {
   customCategory: string;
   monthlyFee: number;
   rentExempt?: boolean;
+  pendingOwnerEmail?: string;
+  claimedOwnerEmail?: string;
+  ownershipClaimed?: boolean;
   logoUrl: string;
   isOpen: boolean;
   scheduleText: string;
@@ -556,6 +559,16 @@ export function isStallPubliclyActive(stall: Stall): boolean {
   return (
     stall.occupancyStatus === 'occupied' &&
     getEffectiveSubscriptionState(stall) !== 'suspended'
+  );
+}
+
+export function isMarketSanJudas(
+  stall: Pick<Stall, 'businessName' | 'rentExempt'> | null | undefined
+): boolean {
+  return Boolean(
+    stall &&
+      stall.rentExempt === true &&
+      stall.businessName.trim().toLowerCase() === 'market san judas'
   );
 }
 

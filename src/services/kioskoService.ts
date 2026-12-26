@@ -28,6 +28,7 @@ import {
   MICRO_BUSINESS_BILLING_OPTIONS,
   ZIGI_ACCOUNT_INFO,
   generateUniqueQrToken,
+  isMarketSanJudas,
   type ProductAgeRestriction,
   type CashClosing,
   type ClosingPeriodType,
@@ -2561,6 +2562,9 @@ export async function adminUpdateStallSubscription(params: {
         customCategory: '',
         monthlyFee: 0,
         rentExempt: false,
+        pendingOwnerEmail: '',
+        claimedOwnerEmail: '',
+        ownershipClaimed: false,
         logoUrl: '',
         isOpen: false,
         scheduleText: 'Lun - Sáb 7:00 AM - 8:00 PM',
@@ -2750,6 +2754,126 @@ export async function adminEnsureMarketSanJudas(
     isOpen: true,
     nextPaymentDueAt: null,
   };
+}
+
+export async function adminAssignMarketSanJudasOwner(
+  stall: Stall,
+  rawEmail: string
+): Promise<{ status: 'transferred' | 'pending' | 'cleared'; email: string }> {
+  if (!isMarketSanJudas(stall)) {
+    throw new Error(
+      'Esta función está disponible exclusivamente para la casilla Market San Judas.'
+    );
+  }
+
+  const normalized = rawEmail.trim().toLowerCase();
+  if (!normalized) {
+    try {
+      await updateDoc(doc(db, 'stalls', stall.id), {
+        pendingOwnerEmail: '',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+    }
+    return { status: 'cleared', email: '' };
+  }
+
+  if (!/^[a-z0-9._%+\-]+@gmail\.com$/i.test(normalized)) {
+    throw new Error('Ingresa un correo válido de Gmail (ejemplo@gmail.com).');
+  }
+  if (normalized === ADMIN_EMAIL.toLowerCase()) {
+    throw new Error(
+      'Ingresa el correo Gmail del dueño real de Market San Judas (distinto al correo administrador).'
+    );
+  }
+
+  let matchedUid: string | null = null;
+  try {
+    const userSnap = await getDocs(
+      query(collection(db, 'users'), where('email', '==', normalized), limit(1))
+    );
+    if (!userSnap.empty) {
+      matchedUid = userSnap.docs[0].id;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'users');
+  }
+
+  if (matchedUid) {
+    try {
+      await updateDoc(doc(db, 'stalls', stall.id), {
+        ownerId: matchedUid,
+        pendingOwnerEmail: '',
+        claimedOwnerEmail: normalized,
+        ownershipClaimed: true,
+        updatedAt: serverTimestamp(),
+      });
+      try {
+        await deleteDoc(doc(db, 'stalls', stall.id, 'private', 'security'));
+      } catch {
+        // Ignore if no prior security PIN existed
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+    }
+    return { status: 'transferred', email: normalized };
+  }
+
+  try {
+    await updateDoc(doc(db, 'stalls', stall.id), {
+      pendingOwnerEmail: normalized,
+      claimedOwnerEmail: '',
+      ownershipClaimed: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+  }
+  return { status: 'pending', email: normalized };
+}
+
+export async function claimMarketSanJudasOwnership(
+  stall: Stall,
+  user: User
+): Promise<void> {
+  if (!isMarketSanJudas(stall)) {
+    throw new Error('Esta casilla no admite transferencia por correo.');
+  }
+  const userEmail = (user.email || '').trim().toLowerCase();
+  const pendingEmail = (stall.pendingOwnerEmail || '').trim().toLowerCase();
+  if (!user.emailVerified || !userEmail || userEmail !== pendingEmail) {
+    throw new Error(
+      'Debes iniciar sesión con el correo Gmail verificado asignado a Market San Judas.'
+    );
+  }
+
+  try {
+    await updateDoc(doc(db, 'stalls', stall.id), {
+      ownerId: user.uid,
+      pendingOwnerEmail: '',
+      claimedOwnerEmail: userEmail,
+      ownershipClaimed: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+  }
+
+  // Best-effort sync of private contact doc to new owner UID
+  try {
+    const contactRef = doc(db, 'stalls', stall.id, 'private', 'contact');
+    const snap = await getDoc(contactRef);
+    if (snap.exists()) {
+      await updateDoc(contactRef, {
+        ownerId: user.uid,
+        managerName: (user.displayName || 'Market San Judas').slice(0, 100),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal: new owner can still manage the stall fully
+  }
 }
 
 export async function adminCreateAvailableStall(

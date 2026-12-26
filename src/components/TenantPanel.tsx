@@ -10,6 +10,7 @@ import {
   Gift,
   KeyRound,
   Lock,
+  Mail,
   MapPin,
   MessageCircle,
   Package,
@@ -40,6 +41,7 @@ import {
   formatShortDate,
   getDaysOverdue,
   getEffectiveSubscriptionState,
+  isMarketSanJudas,
   ZIGI_ACCOUNT_INFO,
   type CashClosing,
   type MicroBillingOption,
@@ -58,6 +60,7 @@ import {
 } from '../types/kiosko';
 import {
   cancelOrderAsOwner,
+  adminAssignMarketSanJudasOwner,
   computeFileSha256,
   getStallPrivateContact,
   getStallSecurityConfig,
@@ -248,6 +251,8 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sanJudasGmail, setSanJudasGmail] = useState('');
+  const [assigningSanJudas, setAssigningSanJudas] = useState(false);
   const [activeOrderTracking, setActiveOrderTracking] = useState<Order | null>(
     null
   );
@@ -977,16 +982,91 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
             Tu alquiler está pendiente de validación de pago Zigi por el administrador. Cuando sea aprobado, se liberará toda la gestión de tu tienda.
           </div>
         ) : selectedStall.rentExempt ? (
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-emerald-950">
-            <div className="space-y-0.5 text-xs sm:text-sm">
-              <p className="flex items-center gap-1.5 font-bold">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
-                <span>Suscripción: Exenta de renta (Q0.00/mes)</span>
-              </p>
-              <p className="opacity-80 text-xs">
-                Esta casilla no paga alquiler mensual y permanece activa sin vencimiento.
-              </p>
+          <div className="space-y-3">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-emerald-950">
+              <div className="space-y-0.5 text-xs sm:text-sm">
+                <p className="flex items-center gap-1.5 font-bold">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+                  <span>Suscripción: Exenta de renta (Q0.00/mes)</span>
+                </p>
+                <p className="opacity-80 text-xs">
+                  Esta casilla no paga alquiler mensual y permanece activa sin vencimiento.
+                </p>
+              </div>
             </div>
+
+            {isMarketSanJudas(selectedStall) &&
+              isAdminOwner &&
+              selectedStall.ownerId === user.uid &&
+              !selectedStall.ownershipClaimed && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setErrorMsg(null);
+                    setFeedback(null);
+                    setAssigningSanJudas(true);
+                    try {
+                      const res = await adminAssignMarketSanJudasOwner(
+                        selectedStall,
+                        sanJudasGmail
+                      );
+                      setSanJudasGmail('');
+                      if (res.status === 'transferred') {
+                        setFeedback(
+                          `Propiedad de Market San Judas transferida a ${res.email}. Ya no la administras tú.`
+                        );
+                        onBack();
+                      } else if (res.status === 'pending') {
+                        setFeedback(
+                          `Market San Judas reservada para ${res.email}. En cuanto ingrese con Google, tendrá acceso total.`
+                        );
+                      } else {
+                        setFeedback('Asignación pendiente cancelada.');
+                      }
+                    } catch (err) {
+                      setErrorMsg(
+                        err instanceof Error
+                          ? err.message
+                          : 'No se pudo asignar el correo Gmail.'
+                      );
+                    } finally {
+                      setAssigningSanJudas(false);
+                    }
+                  }}
+                  className="rounded-2xl border border-[#124E3F]/20 bg-[#E6F2EC]/75 p-4 space-y-2.5"
+                >
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-[#124E3F]">
+                    <Mail className="w-4 h-4 shrink-0" />
+                    <span>
+                      Entregar propiedad de Market San Judas por Gmail
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#111815]/75">
+                    {selectedStall.pendingOwnerEmail
+                      ? `Esperando que ${selectedStall.pendingOwnerEmail} inicie sesión con Google para asumir el control total.`
+                      : 'Ingresa el correo Gmail del dueño real. Una vez asignado e ingrese con su cuenta, tendrá acceso total y ya no la administrarás tú.'}
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="email"
+                      required
+                      value={sanJudasGmail}
+                      onChange={(e) => setSanJudasGmail(e.target.value)}
+                      placeholder={
+                        selectedStall.pendingOwnerEmail || 'dueno@gmail.com'
+                      }
+                      className="flex-1 min-h-[42px] rounded-xl border border-[#124E3F]/20 bg-white px-3.5 text-sm font-medium focus:border-[#124E3F] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={assigningSanJudas}
+                      className="min-h-[42px] px-4 rounded-xl bg-[#124E3F] text-[#FCD34D] text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      {assigningSanJudas ? 'Asignando...' : 'Ceder acceso total'}
+                    </button>
+                  </div>
+                </form>
+              )}
           </div>
         ) : (
           <div

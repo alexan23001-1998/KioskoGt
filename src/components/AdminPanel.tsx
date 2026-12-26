@@ -6,6 +6,7 @@ import {
   CreditCard,
   ExternalLink,
   Flag,
+  Mail,
   Plus,
   Radio,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
   getEffectiveSubscriptionState,
   getSafeLiveUrl,
   hasActiveLivePlan,
+  isMarketSanJudas,
   type LivePlanRequest,
   type LiveReport,
   type RentableBusinessType,
@@ -38,6 +40,7 @@ import {
 import {
   adminApproveLivePlanRequest,
   adminApprovePayment,
+  adminAssignMarketSanJudasOwner,
   adminCreateAvailableStall,
   adminCreateAvailableStallsBatch,
   adminCreateDemoBusiness,
@@ -86,6 +89,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sanJudasEmailInput, setSanJudasEmailInput] = useState('');
 
   // Demo business creator state (for alexan23001@gmail.com)
   const [showDemoCreator, setShowDemoCreator] = useState(false);
@@ -433,6 +437,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         err instanceof Error
           ? err.message
           : 'No se pudo actualizar la exención de renta.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAssignSanJudasOwner = async (stall: Stall, emailValue: string) => {
+    setErrorMsg(null);
+    setFeedback(null);
+    setBusyId(`transfer-${stall.id}`);
+    try {
+      const res = await adminAssignMarketSanJudasOwner(stall, emailValue);
+      if (res.status === 'transferred') {
+        setSanJudasEmailInput('');
+        setFeedback(
+          `Propiedad de Market San Judas transferida de inmediato a ${res.email}. Ya no la administras tú.`
+        );
+      } else if (res.status === 'pending') {
+        setSanJudasEmailInput('');
+        setFeedback(
+          `Market San Judas quedó reservada para ${res.email}. En cuanto esa persona entre con su Google, recibirá el acceso total y dejará de ser tuya.`
+        );
+      } else {
+        setSanJudasEmailInput('');
+        setFeedback('Asignación pendiente de correo cancelada.');
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo asignar el correo Gmail.'
       );
     } finally {
       setBusyId(null);
@@ -1100,6 +1135,70 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         Encargado: {contact.managerName} · Tel: {contact.phone}{' '}
                         · Dir: {contact.address}
                       </p>
+                    )}
+
+                    {isMarketSanJudas(stall) && (
+                      <div className="mt-3 rounded-2xl border border-[#124E3F]/20 bg-[#E6F2EC]/65 p-3.5 space-y-2.5 max-w-xl">
+                        <div className="flex items-center gap-2 text-xs font-extrabold text-[#124E3F]">
+                          <Mail className="w-4 h-4 shrink-0" />
+                          <span>
+                            Dueño exclusivo por Gmail (solo Market San Judas)
+                          </span>
+                        </div>
+                        {stall.ownershipClaimed && stall.claimedOwnerEmail ? (
+                          <p className="text-xs font-semibold text-emerald-800">
+                            Propiedad cedida a{' '}
+                            <span className="font-bold">{stall.claimedOwnerEmail}</span>. El dueño tiene acceso total y ya no la administras tú.
+                          </p>
+                        ) : (
+                          <>
+                            <p className="text-[11px] text-[#111815]/75">
+                              {stall.pendingOwnerEmail
+                                ? `Esperando que ${stall.pendingOwnerEmail} inicie sesión con Google para activar su acceso total.`
+                                : 'Ingresa el correo Gmail del dueño real. Si ya tiene cuenta, se transfiere al instante; si no, se activará cuando entre con ese Gmail.'}
+                            </p>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="email"
+                                value={sanJudasEmailInput}
+                                onChange={(e) => setSanJudasEmailInput(e.target.value)}
+                                placeholder={
+                                  stall.pendingOwnerEmail ||
+                                  'dueno@gmail.com'
+                                }
+                                className="flex-1 min-h-[38px] rounded-xl border border-[#124E3F]/20 bg-white px-3 text-xs font-medium text-[#111815] focus:border-[#124E3F] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={busyId === `transfer-${stall.id}`}
+                                onClick={() =>
+                                  void handleAssignSanJudasOwner(
+                                    stall,
+                                    sanJudasEmailInput
+                                  )
+                                }
+                                className="min-h-[38px] px-3.5 rounded-xl bg-[#124E3F] text-[#FCD34D] text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer shrink-0 disabled:opacity-60"
+                              >
+                                {busyId === `transfer-${stall.id}`
+                                  ? 'Asignando...'
+                                  : 'Ceder propiedad'}
+                              </button>
+                              {stall.pendingOwnerEmail && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `transfer-${stall.id}`}
+                                  onClick={() =>
+                                    void handleAssignSanJudasOwner(stall, '')
+                                  }
+                                  className="min-h-[38px] px-3 rounded-xl border border-red-200 bg-white text-red-700 text-xs font-bold hover:bg-red-50 transition cursor-pointer shrink-0 disabled:opacity-60"
+                                >
+                                  Cancelar
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
                     )}
                   </div>
 
