@@ -114,9 +114,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onGoHome}
-            className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#FCD34D] whitespace-nowrap shrink-0 text-left cursor-pointer hover:opacity-90 transition"
+            className="inline-flex items-center gap-2 font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#FCD34D] whitespace-nowrap shrink-0 text-left cursor-pointer hover:opacity-90 transition"
           >
-            KioskoGT
+            <img
+              src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
+              alt="KioskoGT"
+              className="w-8 h-8 rounded-lg object-cover shadow-xs ring-1 ring-white/15 shrink-0"
+            />
+            <span>KioskoGT</span>
           </button>
 
           {activeSectionLabel && (

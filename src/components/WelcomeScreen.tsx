@@ -126,12 +126,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
         {/* Right Showcase Visual Card */}
         <div className="lg:col-span-5">
-          <div className="relative h-full min-h-[300px] lg:min-h-[420px] rounded-3xl overflow-hidden bg-[#124E3F] shadow-[0_20px_50px_-15px_rgba(18,78,63,0.28)] border border-[#124E3F]/10">
+          <div className="relative h-full min-h-[300px] lg:min-h-[420px] rounded-3xl overflow-hidden bg-[#027A40] shadow-[0_20px_50px_-15px_rgba(2,122,64,0.32)] border border-[#027A40]/15">
             <img
-              src="/src/assets/images/tienda_barrio_logo_1797458675443.jpg"
-              alt="Comercio local en KioskoGT"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
+              src={`${import.meta.env.BASE_URL}assets/aistudio/K_20261225_191547_0000_d7fbb561.png`}
+              alt="Logo oficial de KioskoGT"
+              className="w-full h-full object-contain p-4"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-[#0C3A2E]/95 via-[#0C3A2E]/35 to-transparent" />
             <div className="absolute bottom-0 left-0 right-0 p-6 text-white space-y-2.5">
