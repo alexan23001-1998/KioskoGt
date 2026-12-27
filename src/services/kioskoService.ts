@@ -398,7 +398,7 @@ export function subscribeStallProducts(
   onUpdate: (products: Product[]) => void
 ): Unsubscribe {
   const path = `stalls/${stallId}/products`;
-  const q = query(collection(db, path), limit(100));
+  const q = collection(db, path);
   return onSnapshot(
     q,
     (snapshot) => {
@@ -1272,16 +1272,7 @@ export async function completeInventoryReviewBatch(params: {
   updates: Array<{ productId: string; stock: number }>;
 }): Promise<void> {
   const { stallId, frequency, updates } = params;
-  const batch = writeBatch(db);
-
-  for (const item of updates) {
-    const safeStock = Math.max(0, Math.min(1000000, Math.round(item.stock)));
-    batch.update(doc(db, 'stalls', stallId, 'products', item.productId), {
-      stock: safeStock,
-      available: safeStock > 0,
-      updatedAt: serverTimestamp(),
-    });
-  }
+  const CHUNK_SIZE = 450;
 
   const effectiveFreq: InventoryReviewFrequency =
     frequency === 'none' ? 'biweekly' : frequency;
@@ -1290,15 +1281,40 @@ export async function completeInventoryReviewBatch(params: {
     new Date(Date.now() + days * 24 * 60 * 60 * 1000)
   );
 
-  batch.update(doc(db, 'stalls', stallId), {
-    inventoryReviewFrequency: effectiveFreq,
-    lastInventoryReviewAt: serverTimestamp(),
-    nextInventoryReviewDueAt: nextDue,
-    updatedAt: serverTimestamp(),
-  });
-
   try {
-    await batch.commit();
+    for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+      const slice = updates.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const item of slice) {
+        const safeStock = Math.max(0, Math.min(1000000, Math.round(item.stock)));
+        batch.update(doc(db, 'stalls', stallId, 'products', item.productId), {
+          stock: safeStock,
+          available: safeStock > 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const isLastChunk = i + CHUNK_SIZE >= updates.length;
+      if (isLastChunk) {
+        batch.update(doc(db, 'stalls', stallId), {
+          inventoryReviewFrequency: effectiveFreq,
+          lastInventoryReviewAt: serverTimestamp(),
+          nextInventoryReviewDueAt: nextDue,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    if (updates.length === 0) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'stalls', stallId), {
+        inventoryReviewFrequency: effectiveFreq,
+        lastInventoryReviewAt: serverTimestamp(),
+        nextInventoryReviewDueAt: nextDue,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `stalls/${stallId}`);
   }
