@@ -1,5 +1,5 @@
-import React from 'react';
-import { Download, Printer, Receipt, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, Download, Printer, Receipt, Share2, X } from 'lucide-react';
 import { formatQuetzales, type Order } from '../types/kiosko';
 import {
   downloadTextFile,
@@ -43,6 +43,8 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
   stallZone,
   onClose,
 }) => {
+  const [shareCopied, setShareCopied] = useState(false);
+
   if (!order) return null;
 
   const shortId = order.id.slice(-8).toUpperCase();
@@ -51,7 +53,7 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
     order.fulfillmentType === 'pickup' ? 'Retiro en local' : 'Envío a domicilio';
   const discount = order.discountAmount ?? 0;
 
-  const handleDownloadTxt = () => {
+  const buildPlainTextTicket = (): string => {
     const lines = [
       '================================',
       '           KIOSKOGT             ',
@@ -97,7 +99,33 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
       '================================',
     ].filter(Boolean);
 
-    downloadTextFile(`ticket-kioskogt-${shortId}`, lines.join('\r\n'));
+    return lines.join('\r\n');
+  };
+
+  const handleDownloadTxt = () => {
+    downloadTextFile(`ticket-kioskogt-${shortId}`, buildPlainTextTicket());
+  };
+
+  const handleShareToPrinter = async () => {
+    const ticketText = buildPlainTextTicket();
+    // Share plain text only (no url/files) so thermal print apps like Pronet Printer appear in Android ACTION_SEND.
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ text: ticketText });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(ticketText);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2500);
+    } catch {
+      handleDownloadTxt();
+    }
   };
 
   const handlePrint = () => {
@@ -321,23 +349,42 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
           </div>
         </div>
 
-        <div className="p-3 border-t border-slate-200 bg-white grid grid-cols-2 gap-2 shrink-0">
+        <div className="p-3 border-t border-slate-200 bg-white space-y-2 shrink-0">
           <button
             type="button"
-            onClick={handlePrint}
-            className="min-h-[42px] rounded-xl bg-[#124E3F] text-white text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#0C3A2E] transition cursor-pointer"
+            onClick={() => void handleShareToPrinter()}
+            className="w-full min-h-[44px] rounded-xl bg-[#124E3F] text-white text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#0C3A2E] transition cursor-pointer"
           >
-            <Printer className="w-4 h-4" />
-            Imprimir / PDF
+            {shareCopied ? (
+              <>
+                <Check className="w-4 h-4 text-[#FCD34D]" />
+                Ticket copiado para pegar en tu impresora
+              </>
+            ) : (
+              <>
+                <Share2 className="w-4 h-4 text-[#FCD34D]" />
+                Enviar a impresora térmica (Compartir)
+              </>
+            )}
           </button>
-          <button
-            type="button"
-            onClick={handleDownloadTxt}
-            className="min-h-[42px] rounded-xl border border-[#124E3F]/25 text-[#124E3F] bg-[#F4F7F4] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#E6F2EC] transition cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            Descargar .TXT
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="min-h-[40px] rounded-xl border border-[#124E3F]/25 text-[#124E3F] bg-[#F4F7F4] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#E6F2EC] transition cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              Imprimir / PDF
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadTxt}
+              className="min-h-[40px] rounded-xl border border-slate-200 text-slate-700 bg-white text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-slate-50 transition cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Descargar .TXT
+            </button>
+          </div>
         </div>
       </div>
     </div>

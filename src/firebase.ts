@@ -20,14 +20,14 @@ function createFirestoreInstance(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
     return initializeFirestore(
       app,
-      { experimentalAutoDetectLongPolling: true },
+      { experimentalForceLongPolling: true },
       firebaseConfig.firestoreDatabaseId
     );
   }
@@ -113,4 +113,15 @@ async function testConnection() {
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  const runCheck = () => {
+    window.setTimeout(() => {
+      void testConnection();
+    }, 300);
+  };
+  if (document.readyState === 'complete') {
+    runCheck();
+  } else {
+    window.addEventListener('load', runCheck, { once: true });
+  }
+}
