@@ -105,6 +105,7 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>(
     {}
   );
+  const [selectedCatalogCategory, setSelectedCatalogCategory] = useState('all');
   const [showCheckout, setShowCheckout] = useState(false);
   const [showStoreQr, setShowStoreQr] = useState(false);
   const [storeQrTab, setStoreQrTab] = useState<'direct' | 'custom'>('direct');
@@ -192,6 +193,70 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
     });
     return unsubscribe;
   }, [stall.id]);
+
+  const { hasProductCategories, catalogGroups } = useMemo(() => {
+    const groupMap = new Map<
+      string,
+      { key: string; label: string; isOther: boolean; items: Product[] }
+    >();
+    let anyCategorized = false;
+
+    for (const product of products) {
+      const rawCat = (product.category || '').trim();
+      if (rawCat) {
+        anyCategorized = true;
+        const normalizedKey = rawCat.toLocaleLowerCase('es-GT');
+        const existing = groupMap.get(normalizedKey);
+        if (existing) {
+          existing.items.push(product);
+        } else {
+          groupMap.set(normalizedKey, {
+            key: normalizedKey,
+            label: rawCat,
+            isOther: false,
+            items: [product],
+          });
+        }
+      } else {
+        const otherKey = '__otros__';
+        const existing = groupMap.get(otherKey);
+        if (existing) {
+          existing.items.push(product);
+        } else {
+          groupMap.set(otherKey, {
+            key: otherKey,
+            label: 'Otros',
+            isOther: true,
+            items: [product],
+          });
+        }
+      }
+    }
+
+    const sortedGroups = Array.from(groupMap.values()).sort((a, b) => {
+      if (a.isOther !== b.isOther) return a.isOther ? 1 : -1;
+      return a.label.localeCompare(b.label, 'es', { sensitivity: 'base' });
+    });
+
+    return {
+      hasProductCategories: anyCategorized,
+      catalogGroups: sortedGroups,
+    };
+  }, [products]);
+
+  const activeCatalogCategory =
+    selectedCatalogCategory !== 'all' &&
+    catalogGroups.some((g) => g.key === selectedCatalogCategory)
+      ? selectedCatalogCategory
+      : 'all';
+
+  const visibleCatalogGroups = useMemo(
+    () =>
+      activeCatalogCategory === 'all'
+        ? catalogGroups
+        : catalogGroups.filter((g) => g.key === activeCatalogCategory),
+    [activeCatalogCategory, catalogGroups]
+  );
 
   // Pre-fill cart when opened via "Volver a pedir"
   useEffect(() => {
@@ -1589,10 +1654,18 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
             </form>
           ) : (
             /* Product Catalog */
-            <div className="space-y-3">
-              <h3 className="font-display text-lg font-extrabold">
-                Catálogo de productos
-              </h3>
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-lg font-extrabold">
+                  Catálogo de productos
+                </h3>
+                {!loadingProducts && products.length > 0 && (
+                  <span className="text-xs font-semibold opacity-65">
+                    {products.length}{' '}
+                    {products.length === 1 ? 'producto' : 'productos'}
+                  </span>
+                )}
+              </div>
 
               {loadingProducts ? (
                 <div className="py-10 text-center text-sm font-medium opacity-70">
@@ -1603,212 +1676,292 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
                   Este comercio aún está cargando su catálogo de productos.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {products.map((product) => {
-                    const variants = parseProductVariants(product.variantsText);
-                    const hasVariants = variants.length > 0;
-                    const activeVariant = hasVariants
-                      ? selectedVariants[product.id] &&
-                        variants.includes(selectedVariants[product.id])
-                        ? selectedVariants[product.id]
-                        : variants[0]
-                      : undefined;
-
-                    const activeKey = getCartKey(product.id, activeVariant);
-                    const qtyForActiveVariant = cart[activeKey]?.quantity || 0;
-                    const totalQtyForProduct =
-                      qtyByProductId.get(product.id) || 0;
-
-                    const hasStock = typeof product.stock === 'number';
-                    const maxStock = hasStock
-                      ? Math.max(0, product.stock!)
-                      : Number.MAX_SAFE_INTEGER;
-                    const isOutOfStock =
-                      !product.available || (hasStock && maxStock <= 0);
-                    const reachedMax =
-                      hasStock && totalQtyForProduct >= maxStock;
-                    const isRestricted18 = isProductAgeRestricted(product);
-                    const isBlockedMinor = isRestricted18 && isMinor;
-                    const needsAgeCheck = isRestricted18 && !isAdult && !isMinor;
-
-                    return (
-                      <div
-                        key={product.id}
-                        className={`rounded-2xl border bg-white text-[#111815] p-3.5 flex flex-col gap-2.5 shadow-xs hover:shadow-sm transition-shadow ${
-                          isRestricted18 ? 'border-rose-200' : 'border-black/10'
+                <>
+                  {hasProductCategories && catalogGroups.length > 1 && (
+                    <div
+                      role="tablist"
+                      aria-label="Filtrar productos por categoría"
+                      className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeCatalogCategory === 'all'}
+                        onClick={() => setSelectedCatalogCategory('all')}
+                        className={`shrink-0 min-h-[34px] px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          activeCatalogCategory === 'all'
+                            ? 'text-white border-transparent shadow-xs'
+                            : 'bg-white/90 text-[#111815] border-black/12 hover:bg-black/5'
                         }`}
+                        style={
+                          activeCatalogCategory === 'all'
+                            ? { backgroundColor: innerAccent }
+                            : undefined
+                        }
                       >
-                        <div className="flex gap-3.5 items-start">
-                          <div className="relative w-20 h-20 rounded-xl bg-stone-100 border border-black/8 overflow-hidden shrink-0 flex items-center justify-center">
-                            {product.imageUrl ? (
-                              <img
-                                src={product.imageUrl}
-                                alt={isBlockedMinor ? 'Producto restringido +18' : product.name}
-                                referrerPolicy="no-referrer"
-                                className={`w-full h-full object-cover ${
-                                  isBlockedMinor
-                                    ? 'blur-md scale-110 opacity-60'
-                                    : needsAgeCheck
-                                      ? 'blur-xs opacity-80'
-                                      : ''
+                        Todas ({products.length})
+                      </button>
+                      {catalogGroups.map((group) => {
+                        const isActive = activeCatalogCategory === group.key;
+                        return (
+                          <button
+                            key={group.key}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            onClick={() => setSelectedCatalogCategory(group.key)}
+                            className={`shrink-0 min-h-[34px] px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              isActive
+                                ? 'text-white border-transparent shadow-xs'
+                                : 'bg-white/90 text-[#111815] border-black/12 hover:bg-black/5'
+                            }`}
+                            style={
+                              isActive
+                                ? { backgroundColor: innerAccent }
+                                : undefined
+                            }
+                          >
+                            {group.label} ({group.items.length})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="space-y-5">
+                    {visibleCatalogGroups.map((group) => (
+                      <section key={group.key} className="space-y-2.5">
+                        {hasProductCategories && (
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <div
+                              className="inline-flex items-center gap-1.5 text-sm font-display font-extrabold shrink-0"
+                              style={{ color: innerAccent }}
+                            >
+                              <Tag className="w-3.5 h-3.5" />
+                              <span>{group.label}</span>
+                            </div>
+                            <div className="flex-1 h-px bg-black/10" />
+                            <span className="text-[11px] font-semibold opacity-60 shrink-0">
+                              {group.items.length}{' '}
+                              {group.items.length === 1 ? 'artículo' : 'artículos'}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {group.items.map((product) => {
+                            const variants = parseProductVariants(product.variantsText);
+                            const hasVariants = variants.length > 0;
+                            const activeVariant = hasVariants
+                              ? selectedVariants[product.id] &&
+                                variants.includes(selectedVariants[product.id])
+                                ? selectedVariants[product.id]
+                                : variants[0]
+                              : undefined;
+
+                            const activeKey = getCartKey(product.id, activeVariant);
+                            const qtyForActiveVariant = cart[activeKey]?.quantity || 0;
+                            const totalQtyForProduct =
+                              qtyByProductId.get(product.id) || 0;
+
+                            const hasStock = typeof product.stock === 'number';
+                            const maxStock = hasStock
+                              ? Math.max(0, product.stock!)
+                              : Number.MAX_SAFE_INTEGER;
+                            const isOutOfStock =
+                              !product.available || (hasStock && maxStock <= 0);
+                            const reachedMax =
+                              hasStock && totalQtyForProduct >= maxStock;
+                            const isRestricted18 = isProductAgeRestricted(product);
+                            const isBlockedMinor = isRestricted18 && isMinor;
+                            const needsAgeCheck = isRestricted18 && !isAdult && !isMinor;
+
+                            return (
+                              <div
+                                key={product.id}
+                                className={`rounded-2xl border bg-white text-[#111815] p-3.5 flex flex-col gap-2.5 shadow-xs hover:shadow-sm transition-shadow ${
+                                  isRestricted18 ? 'border-rose-200' : 'border-black/10'
                                 }`}
-                              />
-                            ) : (
-                              <ShoppingBag className="w-6 h-6 text-stone-400" />
-                            )}
-                            {isRestricted18 && (
-                              <span className="absolute top-1 left-1 rounded-md bg-rose-700 text-white px-1.5 py-0.5 text-[10px] font-extrabold leading-none shadow-sm">
-                                +18
-                              </span>
-                            )}
-                            {isBlockedMinor && (
-                              <div className="absolute inset-0 flex items-center justify-center bg-rose-950/35">
-                                <Lock className="w-5 h-5 text-white" />
-                              </div>
-                            )}
-                          </div>
+                              >
+                                <div className="flex gap-3.5 items-start">
+                                  <div className="relative w-20 h-20 rounded-xl bg-stone-100 border border-black/8 overflow-hidden shrink-0 flex items-center justify-center">
+                                    {product.imageUrl ? (
+                                      <img
+                                        src={product.imageUrl}
+                                        alt={
+                                          isBlockedMinor
+                                            ? 'Producto restringido +18'
+                                            : product.name
+                                        }
+                                        referrerPolicy="no-referrer"
+                                        className={`w-full h-full object-cover ${
+                                          isBlockedMinor
+                                            ? 'blur-md scale-110 opacity-60'
+                                            : needsAgeCheck
+                                              ? 'blur-xs opacity-80'
+                                              : ''
+                                        }`}
+                                      />
+                                    ) : (
+                                      <ShoppingBag className="w-6 h-6 text-stone-400" />
+                                    )}
+                                    {isRestricted18 && (
+                                      <span className="absolute top-1 left-1 rounded-md bg-rose-700 text-white px-1.5 py-0.5 text-[10px] font-extrabold leading-none shadow-sm">
+                                        +18
+                                      </span>
+                                    )}
+                                    {isBlockedMinor && (
+                                      <div className="absolute inset-0 flex items-center justify-center bg-rose-950/35">
+                                        <Lock className="w-5 h-5 text-white" />
+                                      </div>
+                                    )}
+                                  </div>
 
-                          <div className="flex-1 min-w-0">
-                            <div className="flex flex-wrap items-baseline gap-1.5">
-                              <p className="font-display font-bold text-sm leading-tight truncate">
-                                {isBlockedMinor ? 'Producto restringido (+18)' : product.name}
-                              </p>
-                              {!isBlockedMinor && product.category && (
-                                <span className="text-[11px] font-semibold text-black/55 truncate">
-                                  · {product.category}
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-xs text-black/60 truncate mt-0.5">
-                              {isBlockedMinor
-                                ? 'Solo disponible para mayores de 18 años'
-                                : product.presentation}
-                            </p>
-                            {!isBlockedMinor && (
-                              <div className="flex flex-wrap items-baseline gap-x-2.5 mt-1">
-                                <p
-                                  className="font-mono-num text-sm font-extrabold"
-                                  style={{ color: innerAccent }}
-                                >
-                                  {formatQuetzales(product.price)}
-                                </p>
-                                {hasStock && !isOutOfStock && (
-                                  <span className="font-mono-num text-[11px] font-medium text-black/55">
-                                    Disp: {maxStock}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            {isRestricted18 && isAdult && (
-                              <p className="text-[10px] font-semibold text-rose-700 mt-1">
-                                Se solicitará DPI físico al entregar
-                              </p>
-                            )}
+                                  <div className="flex-1 min-w-0">
+                                    <p className="font-display font-bold text-sm leading-tight truncate">
+                                      {isBlockedMinor
+                                        ? 'Producto restringido (+18)'
+                                        : product.name}
+                                    </p>
+                                    <p className="text-xs text-black/60 truncate mt-0.5">
+                                      {isBlockedMinor
+                                        ? 'Solo disponible para mayores de 18 años'
+                                        : product.presentation}
+                                    </p>
+                                    {!isBlockedMinor && (
+                                      <div className="flex flex-wrap items-baseline gap-x-2.5 mt-1">
+                                        <p
+                                          className="font-mono-num text-sm font-extrabold"
+                                          style={{ color: innerAccent }}
+                                        >
+                                          {formatQuetzales(product.price)}
+                                        </p>
+                                        {hasStock && !isOutOfStock && (
+                                          <span className="font-mono-num text-[11px] font-medium text-black/55">
+                                            Disp: {maxStock}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    {isRestricted18 && isAdult && (
+                                      <p className="text-[10px] font-semibold text-rose-700 mt-1">
+                                        Se solicitará DPI físico al entregar
+                                      </p>
+                                    )}
 
-                            {!isBlockedMinor && !needsAgeCheck && hasVariants && !isOutOfStock && (
-                              <div className="mt-2 flex flex-wrap gap-1">
-                                {variants.map((variant) => {
-                                  const isSelected = activeVariant === variant;
-                                  const vQty =
-                                    cart[getCartKey(product.id, variant)]
-                                      ?.quantity || 0;
-                                  return (
+                                    {!isBlockedMinor &&
+                                      !needsAgeCheck &&
+                                      hasVariants &&
+                                      !isOutOfStock && (
+                                        <div className="mt-2 flex flex-wrap gap-1">
+                                          {variants.map((variant) => {
+                                            const isSelected = activeVariant === variant;
+                                            const vQty =
+                                              cart[getCartKey(product.id, variant)]
+                                                ?.quantity || 0;
+                                            return (
+                                              <button
+                                                key={variant}
+                                                type="button"
+                                                onClick={() =>
+                                                  setSelectedVariants((prev) => ({
+                                                    ...prev,
+                                                    [product.id]: variant,
+                                                  }))
+                                                }
+                                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                                  isSelected
+                                                    ? 'bg-[#124E3F] text-[#FCD34D] border-[#124E3F]'
+                                                    : 'bg-[#F8FAF8] text-[#111815]/80 border-black/15 hover:bg-[#E6F2EC]'
+                                                }`}
+                                              >
+                                                {variant}
+                                                {vQty > 0 ? ` (${vQty})` : ''}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/6">
+                                  {isBlockedMinor ? (
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700">
+                                      <Lock className="w-3.5 h-3.5" />
+                                      <span>Bloqueado para menores de 18 años</span>
+                                    </span>
+                                  ) : needsAgeCheck ? (
                                     <button
-                                      key={variant}
                                       type="button"
-                                      onClick={() =>
-                                        setSelectedVariants((prev) => ({
-                                          ...prev,
-                                          [product.id]: variant,
-                                        }))
-                                      }
-                                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
-                                        isSelected
-                                          ? 'bg-[#124E3F] text-[#FCD34D] border-[#124E3F]'
-                                          : 'bg-[#F8FAF8] text-[#111815]/80 border-black/15 hover:bg-[#E6F2EC]'
-                                      }`}
+                                      onClick={() => setShowAgeModal(true)}
+                                      className="min-h-[36px] px-3.5 py-1 rounded-xl bg-amber-600 text-xs font-bold text-white hover:bg-amber-700 transition inline-flex items-center gap-1.5 cursor-pointer"
                                     >
-                                      {variant}
-                                      {vQty > 0 ? ` (${vQty})` : ''}
+                                      <Lock className="w-3.5 h-3.5" />
+                                      <span>Verificar edad (+18)</span>
                                     </button>
-                                  );
-                                })}
+                                  ) : isOutOfStock ? (
+                                    <span className="text-xs font-semibold text-red-700">
+                                      Agotado
+                                    </span>
+                                  ) : qtyForActiveVariant === 0 ? (
+                                    <button
+                                      type="button"
+                                      disabled={!stall.isOpen || reachedMax}
+                                      onClick={() =>
+                                        updateQty(product.id, 1, activeVariant)
+                                      }
+                                      className="min-h-[36px] px-3.5 py-1 rounded-xl text-xs font-semibold text-white hover:opacity-95 active:scale-95 transition disabled:opacity-40 cursor-pointer"
+                                      style={{ backgroundColor: innerAccent }}
+                                    >
+                                      + Agregar{activeVariant ? ` (${activeVariant})` : ''}
+                                    </button>
+                                  ) : (
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateQty(product.id, -1, activeVariant)
+                                        }
+                                        className="min-h-[34px] min-w-[34px] rounded-xl border border-black/15 flex items-center justify-center hover:bg-black/5 transition cursor-pointer"
+                                        aria-label="Restar"
+                                      >
+                                        <Minus className="w-3.5 h-3.5" />
+                                      </button>
+                                      <span className="font-mono-num text-sm font-bold min-w-[18px] text-center">
+                                        {qtyForActiveVariant}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={reachedMax}
+                                        onClick={() =>
+                                          updateQty(product.id, 1, activeVariant)
+                                        }
+                                        className="min-h-[34px] min-w-[34px] rounded-xl text-white flex items-center justify-center hover:opacity-95 transition cursor-pointer disabled:opacity-40"
+                                        style={{ backgroundColor: innerAccent }}
+                                        aria-label="Sumar"
+                                      >
+                                        <Plus className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {!isBlockedMinor &&
+                                    !needsAgeCheck &&
+                                    totalQtyForProduct > qtyForActiveVariant && (
+                                      <span className="text-[10px] font-semibold text-[#124E3F]">
+                                        {totalQtyForProduct} en carrito
+                                      </span>
+                                    )}
+                                </div>
                               </div>
-                            )}
-                          </div>
+                            );
+                          })}
                         </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/6">
-                          {isBlockedMinor ? (
-                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700">
-                              <Lock className="w-3.5 h-3.5" />
-                              <span>Bloqueado para menores de 18 años</span>
-                            </span>
-                          ) : needsAgeCheck ? (
-                            <button
-                              type="button"
-                              onClick={() => setShowAgeModal(true)}
-                              className="min-h-[36px] px-3.5 py-1 rounded-xl bg-amber-600 text-xs font-bold text-white hover:bg-amber-700 transition inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Lock className="w-3.5 h-3.5" />
-                              <span>Verificar edad (+18)</span>
-                            </button>
-                          ) : isOutOfStock ? (
-                            <span className="text-xs font-semibold text-red-700">
-                              Agotado
-                            </span>
-                          ) : qtyForActiveVariant === 0 ? (
-                            <button
-                              type="button"
-                              disabled={!stall.isOpen || reachedMax}
-                              onClick={() =>
-                                updateQty(product.id, 1, activeVariant)
-                              }
-                              className="min-h-[36px] px-3.5 py-1 rounded-xl text-xs font-semibold text-white hover:opacity-95 active:scale-95 transition disabled:opacity-40 cursor-pointer"
-                              style={{ backgroundColor: innerAccent }}
-                            >
-                              + Agregar{activeVariant ? ` (${activeVariant})` : ''}
-                            </button>
-                          ) : (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateQty(product.id, -1, activeVariant)
-                                }
-                                className="min-h-[34px] min-w-[34px] rounded-xl border border-black/15 flex items-center justify-center hover:bg-black/5 transition cursor-pointer"
-                                aria-label="Restar"
-                              >
-                                <Minus className="w-3.5 h-3.5" />
-                              </button>
-                              <span className="font-mono-num text-sm font-bold min-w-[18px] text-center">
-                                {qtyForActiveVariant}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={reachedMax}
-                                onClick={() =>
-                                  updateQty(product.id, 1, activeVariant)
-                                }
-                                className="min-h-[34px] min-w-[34px] rounded-xl text-white flex items-center justify-center hover:opacity-95 transition cursor-pointer disabled:opacity-40"
-                                style={{ backgroundColor: innerAccent }}
-                                aria-label="Sumar"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
-
-                          {!isBlockedMinor && !needsAgeCheck && totalQtyForProduct > qtyForActiveVariant && (
-                            <span className="text-[10px] font-semibold text-[#124E3F]">
-                              {totalQtyForProduct} en carrito
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      </section>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
           )}

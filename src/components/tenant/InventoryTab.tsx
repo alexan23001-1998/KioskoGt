@@ -494,18 +494,50 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#124E3F] mb-1">
-                Categoría / Variedad
+                Categoría del catálogo
               </label>
               <input
                 type="text"
+                list="kiosko-product-categories"
                 maxLength={60}
                 value={prodCategory}
                 onChange={(e) => setProdCategory(e.target.value)}
-                placeholder="Ej. Bebidas, Granos"
+                placeholder="Ej. Bebidas, Granos, Pan"
                 className={inputClass}
               />
+              <datalist id="kiosko-product-categories">
+                {categories.map((cat) => (
+                  <option key={cat} value={cat} />
+                ))}
+              </datalist>
             </div>
           </div>
+
+          {categories.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 -mt-1">
+              <span className="text-[11px] font-semibold text-[#124E3F]/75">
+                Categorías existentes:
+              </span>
+              {categories.slice(0, 8).map((cat) => {
+                const selected =
+                  prodCategory.trim().toLowerCase() === cat.toLowerCase();
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setProdCategory(cat)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                      selected
+                        ? 'bg-[#124E3F] text-[#FCD34D] border-[#124E3F]'
+                        : 'bg-[#F4F7F4] text-[#124E3F] border-[#124E3F]/20 hover:bg-[#E6F2EC]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-[#124E3F] mb-1">
