@@ -1053,10 +1053,13 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
                         setConfirmReleaseStall(false);
                         onBack();
                       } catch (err) {
+                        const raw =
+                          err instanceof Error ? err.message : String(err ?? '');
                         setErrorMsg(
-                          err instanceof Error
-                            ? err.message
-                            : `No se pudo liberar la Casilla #${selectedStall.stallNumber}.`
+                          raw.toLowerCase().includes('insufficient permissions')
+                            ? `No tienes permiso para liberar la Casilla #${selectedStall.stallNumber}. Cierra sesión y vuelve a entrar con ${ADMIN_EMAIL}.`
+                            : raw ||
+                                `No se pudo liberar la Casilla #${selectedStall.stallNumber}.`
                         );
                       } finally {
                         setReleasingStall(false);
@@ -1420,7 +1423,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-950">
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-950 break-words whitespace-pre-wrap overflow-hidden">
           {errorMsg}
         </div>
       )}

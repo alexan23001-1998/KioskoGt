@@ -68,6 +68,33 @@ interface AdminPanelProps {
   onBack: () => void;
 }
 
+function formatAdminError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      operationType?: string;
+      path?: string | null;
+      authInfo?: { email?: string | null; emailVerified?: boolean | null };
+    };
+    if (parsed && typeof parsed.error === 'string') {
+      if (parsed.error.toLowerCase().includes('insufficient permissions')) {
+        const who = parsed.authInfo?.email || 'tu cuenta';
+        const verified =
+          parsed.authInfo?.emailVerified === false
+            ? ' (correo no verificado)'
+            : '';
+        const target = parsed.path ? ` en ${parsed.path}` : '';
+        return `No tienes permiso${target} con ${who}${verified}. Cierra sesión y vuelve a entrar con ${ADMIN_EMAIL}, luego intenta de nuevo.`;
+      }
+      return `${fallback} (${parsed.error})`;
+    }
+  } catch {
+    // Plain text error
+  }
+  return raw || fallback;
+}
+
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   user,
   stalls,
@@ -520,9 +547,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     } catch (err) {
       setReleaseErrorStallId(stall.id);
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : `No se pudo liberar la Casilla #${stall.stallNumber}.`
+        formatAdminError(
+          err,
+          `No se pudo liberar la Casilla #${stall.stallNumber}.`
+        )
       );
     } finally {
       setBusyId(null);
@@ -551,9 +579,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'No se pudieron liberar las casillas demo.'
+        formatAdminError(err, 'No se pudieron liberar las casillas demo.')
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleQuickSubUpdate = async (
+    stall: Stall,
+    opts: { subscriptionStatus: 'active' | 'suspended'; daysOffsetFromNow?: number },
+    successMsg: string
+  ) => {
+    setBusyId(`sub-${stall.id}`);
+    setErrorMsg(null);
+    setFeedback(null);
+    setReleaseErrorStallId(null);
+    try {
+      await adminUpdateStallSubscription({
+        stallId: stall.id,
+        ...opts,
+      });
+      setFeedback(successMsg);
+    } catch (err) {
+      setReleaseErrorStallId(stall.id);
+      setErrorMsg(
+        formatAdminError(err, `No se pudo actualizar la Casilla #${stall.stallNumber}.`)
       );
     } finally {
       setBusyId(null);
@@ -842,7 +893,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {errorMsg && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-950">
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-950 break-words whitespace-pre-wrap overflow-hidden">
           {errorMsg}
         </div>
       )}
@@ -1402,14 +1453,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         <>
                           <button
                             type="button"
+                            disabled={busyId !== null}
                             onClick={() =>
-                              void adminUpdateStallSubscription({
-                                stallId: stall.id,
-                                subscriptionStatus: 'active',
-                                daysOffsetFromNow: 30,
-                              })
+                              void handleQuickSubUpdate(
+                                stall,
+                                { subscriptionStatus: 'active', daysOffsetFromNow: 30 },
+                                `Casilla #${stall.stallNumber} renovada +30 días.`
+                              )
                             }
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 hover:bg-emerald-800 transition cursor-pointer"
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 hover:bg-emerald-800 transition cursor-pointer disabled:opacity-60"
                           >
                             <RefreshCw className="w-3.5 h-3.5" />
                             <span>Renovar +30d</span>
@@ -1417,14 +1469,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                           <button
                             type="button"
+                            disabled={busyId !== null}
                             onClick={() =>
-                              void adminUpdateStallSubscription({
-                                stallId: stall.id,
-                                subscriptionStatus: 'active',
-                                daysOffsetFromNow: -4,
-                              })
+                              void handleQuickSubUpdate(
+                                stall,
+                                { subscriptionStatus: 'active', daysOffsetFromNow: -4 },
+                                `Casilla #${stall.stallNumber} puesta en atraso (>3d) para pruebas.`
+                              )
                             }
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold flex items-center gap-1 hover:bg-amber-700 transition cursor-pointer"
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold flex items-center gap-1 hover:bg-amber-700 transition cursor-pointer disabled:opacity-60"
                             title="Poner fecha de pago hace 4 días para probar suspensión automática"
                           >
                             <CalendarClock className="w-3.5 h-3.5" />
@@ -1448,13 +1501,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                       <button
                         type="button"
+                        disabled={busyId !== null}
                         onClick={() =>
-                          void adminUpdateStallSubscription({
-                            stallId: stall.id,
-                            subscriptionStatus: 'suspended',
-                          })
+                          void handleQuickSubUpdate(
+                            stall,
+                            { subscriptionStatus: 'suspended' },
+                            `Casilla #${stall.stallNumber} suspendida.`
+                          )
                         }
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition cursor-pointer"
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
                       >
                         Suspender
                       </button>
@@ -1516,7 +1571,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
 
                 {releaseErrorStallId === stall.id && errorMsg && (
-                  <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-900">
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-900 break-words whitespace-pre-wrap overflow-hidden">
                     {errorMsg}
                   </div>
                 )}

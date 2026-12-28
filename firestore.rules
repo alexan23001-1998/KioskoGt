@@ -691,8 +691,14 @@ service cloud.firestore {
       allow update: if isValidId(stallId)
         && isEmailVerified()
         && isValidStall(incoming())
-        && incoming().stallNumber == existing().stallNumber
-        && incoming().createdAt == existing().createdAt
+        && (
+          incoming().stallNumber == existing().stallNumber
+          || (isAdmin() && (!('stallNumber' in existing()) || !(existing().stallNumber is int)))
+        )
+        && (
+          incoming().createdAt == existing().createdAt
+          || (isAdmin() && (!('createdAt' in existing()) || !(existing().createdAt is timestamp)))
+        )
         && incoming().updatedAt == request.time
         && (
           // Admin full management (approving rentals, renewing dates, suspending/reactivating)

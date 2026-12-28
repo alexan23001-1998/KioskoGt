@@ -2755,8 +2755,36 @@ export async function adminUpdateStallSubscription(params: {
       }
     }
 
+    const stallRef = doc(db, 'stalls', stallId);
+    let existingNumber = Number(stallId.replace(/[^0-9]/g, '')) || 1;
+    let existingCreatedAt: unknown = serverTimestamp();
+
     try {
-      await updateDoc(doc(db, 'stalls', stallId), {
+      const existingSnap = await getDoc(stallRef);
+      if (existingSnap.exists()) {
+        const data = existingSnap.data();
+        if (
+          typeof data.stallNumber === 'number' &&
+          Number.isInteger(data.stallNumber) &&
+          data.stallNumber >= 1 &&
+          data.stallNumber <= 500
+        ) {
+          existingNumber = data.stallNumber;
+        }
+        if (data.createdAt instanceof Timestamp) {
+          existingCreatedAt = data.createdAt;
+        }
+      }
+    } catch {
+      // Fallback to parsed stall number and serverTimestamp if read fails.
+    }
+
+    const safeNumber = Math.max(1, Math.min(500, Math.round(existingNumber)));
+
+    try {
+      await setDoc(stallRef, {
+        stallNumber: safeNumber,
+        isPublicListing: true,
         occupancyStatus: 'available',
         subscriptionStatus: 'none',
         ownerId: '',
@@ -2806,6 +2834,7 @@ export async function adminUpdateStallSubscription(params: {
         liveStartedAt: null,
         activatedAt: null,
         nextPaymentDueAt: null,
+        createdAt: existingCreatedAt,
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
