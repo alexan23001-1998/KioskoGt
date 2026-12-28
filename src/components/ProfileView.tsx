@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BadgeCheck,
   Camera,
@@ -38,6 +39,7 @@ import {
 } from '../types/kiosko';
 import {
   cancelOrderAsCustomer,
+  deleteMyAccountAndData,
   resubmitOrderPaymentProof,
   submitOrderReview,
   subscribeCustomerOrders,
@@ -143,6 +145,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
+
+  // Self-service account deletion state
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(
+    null
+  );
+  const isPrimaryAdminAccount =
+    isAdmin || user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
   const handleReuploadReceipt = async (
     orderId: string,
@@ -1475,6 +1486,110 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Self-service Account Deletion */}
+      <div className="rounded-3xl border border-red-200 bg-red-50/70 p-5 sm:p-6 space-y-3.5">
+        <div className="flex items-start gap-2.5">
+          <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+          <div className="min-w-0 space-y-1">
+            <h2 className="font-display text-base sm:text-lg font-extrabold text-red-900">
+              Eliminar mi cuenta
+            </h2>
+            <p className="text-xs sm:text-sm text-red-900/80 leading-relaxed">
+              Puedes eliminar tu cuenta de KioskoGT tú mismo en cualquier momento. Si tienes alguna casilla alquilada, se liberará automáticamente y se borrarán los datos privados de tu negocio y tu perfil de forma permanente.
+            </p>
+          </div>
+        </div>
+
+        {isPrimaryAdminAccount ? (
+          <p className="rounded-2xl border border-red-200 bg-white px-4 py-3 text-xs sm:text-sm font-medium text-red-900/85">
+            Esta es la cuenta principal de administración de la plataforma ({ADMIN_EMAIL}), por lo que está protegida contra eliminación accidental desde este botón.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {deleteAccountError && (
+              <p className="rounded-2xl border border-red-300 bg-white px-4 py-2.5 text-xs font-semibold text-red-800 break-words">
+                {deleteAccountError}
+              </p>
+            )}
+
+            {confirmDeleteAccount ? (
+              <div className="rounded-2xl border border-red-300 bg-white p-4 space-y-3">
+                <p className="text-xs sm:text-sm font-bold text-red-900">
+                  ¿Estás seguro de que deseas eliminar tu cuenta definitivamente? Esta acción no se puede deshacer y es posible que Google te pida confirmar tu identidad.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={deletingAccount}
+                    onClick={async () => {
+                      setDeletingAccount(true);
+                      setDeleteAccountError(null);
+                      try {
+                        await deleteMyAccountAndData(user, ownedStalls);
+                      } catch (err) {
+                        const code =
+                          err && typeof err === 'object' && 'code' in err
+                            ? String((err as { code?: unknown }).code || '')
+                            : '';
+                        if (
+                          code === 'auth/popup-closed-by-user' ||
+                          code === 'auth/cancelled-popup-request'
+                        ) {
+                          setDeleteAccountError(
+                            'Se canceló la confirmación de Google. Vuelve a intentarlo cuando estés listo.'
+                          );
+                        } else if (code === 'auth/requires-recent-login') {
+                          setDeleteAccountError(
+                            'Por seguridad, cierra sesión, vuelve a entrar con Google y luego intenta eliminar tu cuenta.'
+                          );
+                        } else {
+                          setDeleteAccountError(
+                            'No se pudo eliminar tu cuenta en este momento. Intenta de nuevo o cierra sesión y vuelve a entrar.'
+                          );
+                        }
+                      } finally {
+                        setDeletingAccount(false);
+                      }
+                    }}
+                    className="min-h-[42px] px-4 rounded-xl bg-red-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {deletingAccount
+                        ? 'Eliminando cuenta...'
+                        : 'Sí, eliminar definitivamente'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingAccount}
+                    onClick={() => {
+                      setConfirmDeleteAccount(false);
+                      setDeleteAccountError(null);
+                    }}
+                    className="min-h-[42px] px-4 rounded-xl border border-red-200 bg-red-50 text-red-900 text-xs sm:text-sm font-semibold hover:bg-red-100 transition cursor-pointer disabled:opacity-60"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDeleteAccount(true);
+                  setDeleteAccountError(null);
+                }}
+                className="min-h-[44px] px-5 py-2.5 rounded-2xl border border-red-300 bg-white text-red-700 text-xs sm:text-sm font-bold inline-flex items-center gap-2 hover:bg-red-100 transition cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span>Eliminar mi cuenta</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       {activeTrackingOrder && (
         <OrderChatDrawer
           initialOrder={activeTrackingOrder}

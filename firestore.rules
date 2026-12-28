@@ -46,6 +46,14 @@ service cloud.firestore {
       return isSignedIn() && getStall(stallId).ownerId == request.auth.uid;
     }
 
+    function isStallReleasedOrAdminOwned(stallId) {
+      return isAdmin() && (
+        getStall(stallId).occupancyStatus == 'available'
+        || getStall(stallId).ownerId == ''
+        || getStall(stallId).ownerId == request.auth.uid
+      );
+    }
+
     function staffEmailKey() {
       return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
     }
@@ -666,7 +674,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidId(userId) && isEmailVerified() && (request.auth.uid == userId || isAdmin());
     }
 
     // 2. Admins
@@ -926,44 +934,43 @@ service cloud.firestore {
               'ownerId', 'pendingOwnerEmail', 'claimedOwnerEmail', 'ownershipClaimed', 'updatedAt'
             ])
           )
+          ||
+          // Action H: Stall owner releases their own stall back to available (e.g. self-service account deletion)
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().ownerId == ''
+            && incoming().occupancyStatus == 'available'
+            && incoming().subscriptionStatus == 'none'
+            && incoming().isOpen == false
+            && incoming().rentExempt == false
+            && incoming().businessName == ''
+            && incoming().businessType == 'none'
+            && incoming().monthlyFee == 0
+          )
         );
 
       allow delete: if isValidId(stallId) && isAdmin();
 
-      // 3a. Private Contact (Owner + Admin) & Security PIN (Owner + Admin)
+      // 3a. Private Contact & Security PIN (STRICTLY Stall Owner; Admin only cleans up after release)
       match /private/{docId} {
         allow get: if isValidId(stallId)
           && isValidId(docId)
           && isSignedIn()
-          && (
-            isAdmin()
-            || isStallOwner(stallId)
-          );
+          && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
         allow list: if isValidId(stallId)
           && isSignedIn()
-          && (isAdmin() || isStallOwner(stallId));
+          && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
         allow create: if isValidId(stallId)
           && isValidId(docId)
           && isEmailVerified()
           && incoming().stallId == stallId
+          && incoming().ownerId == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/stalls/$(stallId))
           && (
-            (
-              isAdmin()
-              && (
-                (docId == 'contact' && isValidStallContact(incoming()))
-                || (docId == 'security' && isValidStallSecurity(incoming()))
-              )
-            )
-            || (
-              incoming().ownerId == request.auth.uid
-              && (
-                (docId == 'contact' && isValidStallContact(incoming()))
-                || (docId == 'security' && isValidStallSecurity(incoming()) && isStallOwner(stallId))
-              )
-            )
+            (docId == 'contact' && isValidStallContact(incoming()))
+            || (docId == 'security' && isValidStallSecurity(incoming()) && isStallOwner(stallId))
           );
         allow update: if isValidId(stallId)
           && isValidId(docId)
@@ -973,13 +980,6 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             (
-              isAdmin()
-              && (
-                (docId == 'contact' && isValidStallContact(incoming()))
-                || (docId == 'security' && isValidStallSecurity(incoming()))
-              )
-            )
-            || (
               incoming().ownerId == existing().ownerId
               && existing().ownerId == request.auth.uid
               && (
@@ -1016,27 +1016,28 @@ service cloud.firestore {
           );
         allow delete: if isValidId(stallId)
           && isValidId(docId)
-          && isAdmin();
+          && isEmailVerified()
+          && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
       }
 
-      // 3b. Products Subcollection (Active storefront read; Owner & authorized staff management)
+      // 3b. Products Subcollection (Active storefront read; Owner & authorized staff management; Admin cleanup only after release)
       match /products/{productId} {
         allow get: if isValidId(stallId)
           && isValidId(productId)
           && isSignedIn()
           && (
-            isAdmin()
-            || isStallOwner(stallId)
+            isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente', 'bodega', 'cajero', 'repartidor'])
             || isStallCurrentlyActive(getStall(stallId))
+            || isStallReleasedOrAdminOwned(stallId)
           );
         allow list: if isValidId(stallId)
           && isSignedIn()
           && (
-            isAdmin()
-            || isStallOwner(stallId)
+            isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente', 'bodega', 'cajero', 'repartidor'])
             || isStallCurrentlyActive(getStall(stallId))
+            || isStallReleasedOrAdminOwned(stallId)
           );
         allow create: if isValidId(stallId)
           && isValidId(productId)
@@ -1046,8 +1047,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && (
-            isAdmin()
-            || (
+            (
               incoming().ownerId == request.auth.uid
               && (
                 isStallOwner(stallId)
@@ -1068,8 +1068,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            isAdmin()
-            || (
+            (
               (isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'bodega']))
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'name', 'presentation', 'category', 'variantsText', 'price',
@@ -1086,19 +1085,20 @@ service cloud.firestore {
         allow delete: if isValidId(stallId)
           && isValidId(productId)
           && isEmailVerified()
-          && (isAdmin() || isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'bodega']));
+          && (isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'bodega']) || isStallReleasedOrAdminOwned(stallId));
       }
 
-      // 3c. Staff & Roles Subcollection (Owner & Admin for cleanup on release)
+      // 3c. Staff & Roles Subcollection (STRICTLY Owner; Admin cleanup only after release)
       match /staff/{staffId} {
-        allow get: if isValidId(stallId) && isValidId(staffId) && isSignedIn() && (isAdmin() || isStallOwner(stallId));
-        allow list: if isValidId(stallId) && isSignedIn() && (isAdmin() || isStallOwner(stallId));
+        allow get: if isValidId(stallId) && isValidId(staffId) && isSignedIn() && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
+        allow list: if isValidId(stallId) && isSignedIn() && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
         allow create: if isValidId(stallId)
           && isValidId(staffId)
           && isEmailVerified()
           && isValidStaffMember(incoming())
           && incoming().stallId == stallId
-          && (isAdmin() || (isStallOwner(stallId) && incoming().ownerId == request.auth.uid))
+          && isStallOwner(stallId)
+          && incoming().ownerId == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(stallId)
@@ -1109,15 +1109,15 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && (isAdmin() || isStallOwner(stallId))
+          && isStallOwner(stallId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'role', 'pinHash', 'active', 'updatedAt']);
-        allow delete: if isValidId(stallId) && isValidId(staffId) && isEmailVerified() && (isAdmin() || isStallOwner(stallId));
+        allow delete: if isValidId(stallId) && isValidId(staffId) && isEmailVerified() && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
       }
 
-      // 3d. Cash Closings Subcollection (Owner, Admin + gerente/cajero)
+      // 3d. Cash Closings Subcollection (STRICTLY Owner + gerente/cajero; Admin cleanup only after release)
       match /cashClosings/{closingId} {
-        allow get: if isValidId(stallId) && isValidId(closingId) && isSignedIn() && (isAdmin() || isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'cajero']));
-        allow list: if isValidId(stallId) && isSignedIn() && (isAdmin() || isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'cajero']));
+        allow get: if isValidId(stallId) && isValidId(closingId) && isSignedIn() && (isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'cajero']) || isStallReleasedOrAdminOwned(stallId));
+        allow list: if isValidId(stallId) && isSignedIn() && (isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'cajero']) || isStallReleasedOrAdminOwned(stallId));
         allow create: if isValidId(stallId)
           && isValidId(closingId)
           && isEmailVerified()
@@ -1125,27 +1125,27 @@ service cloud.firestore {
           && incoming().stallId == stallId
           && incoming().createdAt == request.time
           && (
-            isAdmin()
-            || (isStallOwner(stallId) && incoming().ownerId == request.auth.uid)
+            (isStallOwner(stallId) && incoming().ownerId == request.auth.uid)
             || (hasStaffRole(stallId, ['gerente', 'cajero']) && incoming().ownerId == getStall(stallId).ownerId)
           );
         allow update: if false;
-        allow delete: if isValidId(stallId) && isValidId(closingId) && isEmailVerified() && (isAdmin() || isStallOwner(stallId));
+        allow delete: if isValidId(stallId) && isValidId(closingId) && isEmailVerified() && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
       }
 
-      // 3e. Business Expenses Subcollection (Owner & Admin)
+      // 3e. Business Expenses Subcollection (STRICTLY Owner; Admin cleanup only after release)
       match /expenses/{expenseId} {
-        allow get: if isValidId(stallId) && isValidId(expenseId) && isSignedIn() && (isAdmin() || isStallOwner(stallId));
-        allow list: if isValidId(stallId) && isSignedIn() && (isAdmin() || isStallOwner(stallId));
+        allow get: if isValidId(stallId) && isValidId(expenseId) && isSignedIn() && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
+        allow list: if isValidId(stallId) && isSignedIn() && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
         allow create: if isValidId(stallId)
           && isValidId(expenseId)
           && isEmailVerified()
           && isValidStallExpense(incoming())
           && incoming().stallId == stallId
-          && (isAdmin() || (isStallOwner(stallId) && incoming().ownerId == request.auth.uid))
+          && isStallOwner(stallId)
+          && incoming().ownerId == request.auth.uid
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isValidId(stallId) && isValidId(expenseId) && isEmailVerified() && (isAdmin() || isStallOwner(stallId));
+        allow delete: if isValidId(stallId) && isValidId(expenseId) && isEmailVerified() && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
       }
 
       // 3f. Customer Ratings & Reviews Subcollection (1 review per delivered order)
@@ -1170,24 +1170,24 @@ service cloud.firestore {
         allow delete: if isValidId(stallId) && isValidId(reviewId) && isAdmin();
       }
 
-      // 3g. Promotions, Combos & Coupons Subcollection (Active read; Owner & gerente management)
+      // 3g. Promotions, Combos & Coupons Subcollection (Active read; Owner & gerente management; Admin cleanup only after release)
       match /promotions/{promoId} {
         allow get: if isValidId(stallId)
           && isValidId(promoId)
           && isSignedIn()
           && (
-            isAdmin()
-            || isStallOwner(stallId)
+            isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente'])
             || isStallCurrentlyActive(getStall(stallId))
+            || isStallReleasedOrAdminOwned(stallId)
           );
         allow list: if isValidId(stallId)
           && isSignedIn()
           && (
-            isAdmin()
-            || isStallOwner(stallId)
+            isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente'])
             || isStallCurrentlyActive(getStall(stallId))
+            || isStallReleasedOrAdminOwned(stallId)
           );
         allow create: if isValidId(stallId)
           && isValidId(promoId)
@@ -1197,8 +1197,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && (
-            isAdmin()
-            || (isStallOwner(stallId) && incoming().ownerId == request.auth.uid)
+            (isStallOwner(stallId) && incoming().ownerId == request.auth.uid)
             || (hasStaffRole(stallId, ['gerente']) && incoming().ownerId == getStall(stallId).ownerId)
           );
         allow update: if isValidId(stallId)
@@ -1209,7 +1208,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && (isAdmin() || isStallOwner(stallId) || hasStaffRole(stallId, ['gerente']))
+          && (isStallOwner(stallId) || hasStaffRole(stallId, ['gerente']))
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'kind', 'title', 'description', 'code', 'discountType',
             'discountValue', 'minOrderAmount', 'bundlePrice', 'active',
@@ -1218,18 +1217,18 @@ service cloud.firestore {
         allow delete: if isValidId(stallId)
           && isValidId(promoId)
           && isEmailVerified()
-          && (isAdmin() || isStallOwner(stallId) || hasStaffRole(stallId, ['gerente']));
+          && (isStallOwner(stallId) || hasStaffRole(stallId, ['gerente']) || isStallReleasedOrAdminOwned(stallId));
       }
 
-      // 3h. Immutable Internal Audit Log Subcollection (Owner & Admin read; Owner, Admin & active staff append)
+      // 3h. Internal Audit Log Subcollection (STRICTLY Owner reads; Owner & active staff append; Admin cleanup only after release)
       match /auditLogs/{logId} {
         allow get: if isValidId(stallId)
           && isValidId(logId)
           && isSignedIn()
-          && (isAdmin() || isStallOwner(stallId));
+          && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
         allow list: if isValidId(stallId)
           && isSignedIn()
-          && (isAdmin() || isStallOwner(stallId));
+          && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
         allow create: if isValidId(stallId)
           && isValidId(logId)
           && isEmailVerified()
@@ -1237,41 +1236,39 @@ service cloud.firestore {
           && incoming().stallId == stallId
           && incoming().createdAt == request.time
           && (
-            isAdmin()
-            || (isStallOwner(stallId) && incoming().ownerId == request.auth.uid)
+            (isStallOwner(stallId) && incoming().ownerId == request.auth.uid)
             || (hasStaffRole(stallId, ['gerente', 'cajero', 'bodega', 'repartidor']) && incoming().ownerId == getStall(stallId).ownerId)
           );
         allow update: if false;
-        allow delete: if isValidId(stallId) && isValidId(logId) && isAdmin();
+        allow delete: if isValidId(stallId) && isValidId(logId) && isEmailVerified() && (isStallOwner(stallId) || isStallReleasedOrAdminOwned(stallId));
       }
     }
 
-    // 3i. Private Staff Gmail-to-Role Lookup Index
+    // 3i. Private Staff Gmail-to-Role Lookup Index (STRICTLY owner & assigned staff)
     match /staffAssignments/{assignmentId} {
       allow get: if isValidId(assignmentId)
         && isSignedIn()
         && (
-          isAdmin()
-          || existing().ownerId == request.auth.uid
+          existing().ownerId == request.auth.uid
           || (isEmailVerified() && 'email' in request.auth.token && existing().email == request.auth.token.email.lower())
         );
       allow list: if isSignedIn()
         && (
-          isAdmin()
-          || existing().ownerId == request.auth.uid
+          existing().ownerId == request.auth.uid
           || (isEmailVerified() && 'email' in request.auth.token && existing().email == request.auth.token.email.lower())
         );
       allow create: if isValidId(assignmentId)
         && isEmailVerified()
         && isValidStaffAssignment(incoming())
-        && (isAdmin() || (isStallOwner(incoming().stallId) && incoming().ownerId == request.auth.uid))
+        && isStallOwner(incoming().stallId)
+        && incoming().ownerId == request.auth.uid
         && assignmentId == incoming().stallId + '__' + incoming().email.lower().replace('[^a-z0-9]', '_')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(assignmentId)
         && isEmailVerified()
         && isValidStaffAssignment(incoming())
-        && (isAdmin() || isStallOwner(existing().stallId))
+        && isStallOwner(existing().stallId)
         && incoming().stallId == existing().stallId
         && incoming().ownerId == existing().ownerId
         && incoming().staffId == existing().staffId
@@ -1281,23 +1278,25 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
       allow delete: if isValidId(assignmentId)
         && isEmailVerified()
-        && (isStallOwner(existing().stallId) || isAdmin());
+        && (
+          isStallOwner(existing().stallId)
+          || ('email' in request.auth.token && existing().email == request.auth.token.email.lower())
+          || isStallReleasedOrAdminOwned(existing().stallId)
+        );
     }
 
-    // 4. Customer Orders (Customer, Stall Owner, authorized Staff, and Admin)
+    // 4. Customer Orders (STRICTLY Customer, Stall Owner, and authorized Staff)
     match /orders/{orderId} {
       allow get: if isValidId(orderId)
         && isSignedIn()
         && (
-          isAdmin()
-          || existing().customerId == request.auth.uid
+          existing().customerId == request.auth.uid
           || existing().stallOwnerId == request.auth.uid
           || hasStaffRole(existing().stallId, ['gerente', 'cajero', 'repartidor'])
         );
       allow list: if isSignedIn()
         && (
-          isAdmin()
-          || existing().customerId == request.auth.uid
+          existing().customerId == request.auth.uid
           || existing().stallOwnerId == request.auth.uid
           || hasStaffRole(existing().stallId, ['gerente', 'cajero', 'repartidor'])
         );
@@ -1324,8 +1323,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
-          || (
+          (
             (
               existing().stallOwnerId == request.auth.uid
               || hasStaffRole(existing().stallId, ['gerente', 'cajero', 'repartidor'])
@@ -1380,24 +1378,22 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(orderId) && isAdmin();
+      allow delete: if false;
 
-      // 4a. Real-time Order Chat Messages (Customer <-> Stall Owner / authorized Staff / Admin)
+      // 4a. Real-time Order Chat Messages (STRICTLY Customer <-> Stall Owner / authorized Staff)
       match /messages/{messageId} {
         allow get: if isValidId(orderId)
           && isValidId(messageId)
           && isSignedIn()
           && (
-            isAdmin()
-            || getOrder(orderId).customerId == request.auth.uid
+            getOrder(orderId).customerId == request.auth.uid
             || getOrder(orderId).stallOwnerId == request.auth.uid
             || hasStaffRole(getOrder(orderId).stallId, ['gerente', 'cajero', 'repartidor'])
           );
         allow list: if isValidId(orderId)
           && isSignedIn()
           && (
-            isAdmin()
-            || getOrder(orderId).customerId == request.auth.uid
+            getOrder(orderId).customerId == request.auth.uid
             || getOrder(orderId).stallOwnerId == request.auth.uid
             || hasStaffRole(getOrder(orderId).stallId, ['gerente', 'cajero', 'repartidor'])
           );
@@ -1410,8 +1406,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/orders/$(orderId))
           && (
-            isAdmin()
-            || (getOrder(orderId).customerId == request.auth.uid && incoming().senderRole == 'cliente')
+            (getOrder(orderId).customerId == request.auth.uid && incoming().senderRole == 'cliente')
             || (
               (
                 getOrder(orderId).stallOwnerId == request.auth.uid
@@ -1421,7 +1416,7 @@ service cloud.firestore {
             )
           );
         allow update: if false;
-        allow delete: if isValidId(orderId) && isValidId(messageId) && isAdmin();
+        allow delete: if false;
       }
     }
 

@@ -15,8 +15,17 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  deleteUser,
+  reauthenticateWithPopup,
+  type User,
+} from 'firebase/auth';
+import {
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
 import {
   assertAllowedCommercialContent,
   calculateAgeFromBirthDate,
@@ -148,6 +157,93 @@ export async function ensureUserProfile(
   }
 
   return { profile, isAdmin };
+}
+
+export async function deleteMyAccountAndData(
+  user: User,
+  ownedStalls: Stall[]
+): Promise<void> {
+  // 1. Clean up and release every stall currently owned by this user while ownerId still matches.
+  const myOwnedStalls = ownedStalls.filter((s) => s.ownerId === user.uid);
+  for (const stall of myOwnedStalls) {
+    await cleanupStallSubcollections(stall.id);
+
+    try {
+      const assignSnap = await getDocs(
+        query(
+          collection(db, 'staffAssignments'),
+          where('ownerId', '==', user.uid),
+          where('stallId', '==', stall.id)
+        )
+      );
+      const refs = assignSnap.docs.map((d) => d.ref);
+      for (let i = 0; i < refs.length; i += 450) {
+        const batch = writeBatch(db);
+        refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+
+    const stallRef = doc(db, 'stalls', stall.id);
+    const createdAtVal =
+      stall.createdAt instanceof Timestamp
+        ? stall.createdAt
+        : serverTimestamp();
+    try {
+      await setDoc(
+        stallRef,
+        buildCleanAvailableStallPayload(stall.stallNumber, createdAtVal)
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+    }
+  }
+
+  // 2. Remove staff assignments linked to this user's email.
+  const cleanEmail = user.email?.trim().toLowerCase() || '';
+  if (cleanEmail) {
+    try {
+      const emailSnap = await getDocs(
+        query(
+          collection(db, 'staffAssignments'),
+          where('email', '==', cleanEmail)
+        )
+      );
+      const refs = emailSnap.docs.map((d) => d.ref);
+      for (let i = 0; i < refs.length; i += 450) {
+        const batch = writeBatch(db);
+        refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+
+  // 3. Delete the user's profile document.
+  try {
+    await deleteDoc(doc(db, 'users', user.uid));
+  } catch {
+    // Continue to delete Firebase Auth account even if profile doc was already removed.
+  }
+
+  // 4. Delete the Firebase Auth account (re-authenticate once if Firebase requires recent login).
+  try {
+    await deleteUser(user);
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'auth/requires-recent-login') {
+      await reauthenticateWithPopup(user, googleProvider);
+      await deleteUser(user);
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function updateUserPhone(uid: string, phone: string): Promise<void> {
@@ -2702,6 +2798,101 @@ export async function adminRejectPayment(
   }
 }
 
+function buildCleanAvailableStallPayload(
+  stallNumber: number,
+  createdAt: unknown
+) {
+  const safeNumber = Math.max(1, Math.min(500, Math.round(stallNumber)));
+  return {
+    stallNumber: safeNumber,
+    isPublicListing: true,
+    occupancyStatus: 'available' as const,
+    subscriptionStatus: 'none' as const,
+    ownerId: '',
+    businessName: '',
+    businessType: 'none' as const,
+    customCategory: '',
+    monthlyFee: 0,
+    rentExempt: false,
+    pendingOwnerEmail: '',
+    claimedOwnerEmail: '',
+    ownershipClaimed: false,
+    logoUrl: '',
+    isOpen: false,
+    scheduleText: 'Lun - Sáb 7:00 AM - 8:00 PM',
+    deliveryType: 'free' as const,
+    deliveryFee: 0,
+    deliveryWorkersCount: 1,
+    allowPickup: true,
+    minOrderAmount: 0,
+    coverageZones: '',
+    estimatedDeliveryText: '',
+    paymentMethods: ['Efectivo contra entrega'],
+    paymentQrs: [],
+    bankAccounts: [],
+    themeColor: '#FFFFFF',
+    accentColor: '#124E3F',
+    textColor: '#111815',
+    publicZone: '',
+    storeQrUrl: '',
+    storeQrCaption: '',
+    qrToken: '',
+    lastPaymentId: null,
+    inventoryReviewFrequency: 'none' as const,
+    lastInventoryReviewAt: null,
+    nextInventoryReviewDueAt: null,
+    ratingAvg: 0,
+    ratingCount: 0,
+    hasActivePromotions: false,
+    searchKeywords: '',
+    planTier: 'basic' as const,
+    livePlanActiveUntil: null,
+    isLiveNow: false,
+    liveTitle: '',
+    liveUrl: '',
+    liveScheduledFor: '',
+    liveHighlightText: '',
+    liveStartedAt: null,
+    activatedAt: null,
+    nextPaymentDueAt: null,
+    createdAt,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+async function cleanupStallSubcollections(stallId: string): Promise<void> {
+  const cleanupPaths = [
+    ['stalls', stallId, 'products'],
+    ['stalls', stallId, 'promotions'],
+    ['stalls', stallId, 'staff'],
+    ['stalls', stallId, 'cashClosings'],
+    ['stalls', stallId, 'expenses'],
+    ['stalls', stallId, 'auditLogs'],
+  ] as const;
+
+  for (const segs of cleanupPaths) {
+    try {
+      const snap = await getDocs(collection(db, segs[0], segs[1], segs[2]));
+      const refs = snap.docs.map((d) => d.ref);
+      for (let i = 0; i < refs.length; i += 450) {
+        const batch = writeBatch(db);
+        refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+
+  for (const privateDocId of ['contact', 'security'] as const) {
+    try {
+      await deleteDoc(doc(db, 'stalls', stallId, 'private', privateDocId));
+    } catch {
+      // Ignore missing doc
+    }
+  }
+}
+
 export async function adminUpdateStallSubscription(params: {
   stallId: string;
   subscriptionStatus: SubscriptionStatus;
@@ -2712,49 +2903,6 @@ export async function adminUpdateStallSubscription(params: {
     params;
 
   if (releaseToAvailable) {
-    // Best-effort cleanup of stall subcollections & staff lookup docs so the released stall starts completely clean.
-    const cleanupPaths = [
-      ['stalls', stallId, 'products'],
-      ['stalls', stallId, 'promotions'],
-      ['stalls', stallId, 'staff'],
-    ] as const;
-
-    for (const segs of cleanupPaths) {
-      try {
-        const snap = await getDocs(collection(db, segs[0], segs[1], segs[2]));
-        const refs = snap.docs.map((d) => d.ref);
-        for (let i = 0; i < refs.length; i += 450) {
-          const batch = writeBatch(db);
-          refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
-          await batch.commit();
-        }
-      } catch {
-        // Continue releasing the stall even if a subcollection is empty or inaccessible.
-      }
-    }
-
-    try {
-      const assignSnap = await getDocs(
-        query(collection(db, 'staffAssignments'), where('stallId', '==', stallId))
-      );
-      const refs = assignSnap.docs.map((d) => d.ref);
-      for (let i = 0; i < refs.length; i += 450) {
-        const batch = writeBatch(db);
-        refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
-        await batch.commit();
-      }
-    } catch {
-      // Best-effort cleanup
-    }
-
-    for (const privateDocId of ['contact', 'security'] as const) {
-      try {
-        await deleteDoc(doc(db, 'stalls', stallId, 'private', privateDocId));
-      } catch {
-        // Ignore missing doc
-      }
-    }
-
     const stallRef = doc(db, 'stalls', stallId);
     let existingNumber = Number(stallId.replace(/[^0-9]/g, '')) || 1;
     let existingCreatedAt: unknown = serverTimestamp();
@@ -2779,67 +2927,18 @@ export async function adminUpdateStallSubscription(params: {
       // Fallback to parsed stall number and serverTimestamp if read fails.
     }
 
-    const safeNumber = Math.max(1, Math.min(500, Math.round(existingNumber)));
-
+    // 1. Reset stall to available FIRST so privacy rules allow cleanup ONLY on released stalls.
     try {
-      await setDoc(stallRef, {
-        stallNumber: safeNumber,
-        isPublicListing: true,
-        occupancyStatus: 'available',
-        subscriptionStatus: 'none',
-        ownerId: '',
-        businessName: '',
-        businessType: 'none',
-        customCategory: '',
-        monthlyFee: 0,
-        rentExempt: false,
-        pendingOwnerEmail: '',
-        claimedOwnerEmail: '',
-        ownershipClaimed: false,
-        logoUrl: '',
-        isOpen: false,
-        scheduleText: 'Lun - Sáb 7:00 AM - 8:00 PM',
-        deliveryType: 'free',
-        deliveryFee: 0,
-        deliveryWorkersCount: 1,
-        allowPickup: true,
-        minOrderAmount: 0,
-        coverageZones: '',
-        estimatedDeliveryText: '',
-        paymentMethods: ['Efectivo contra entrega'],
-        paymentQrs: [],
-        bankAccounts: [],
-        themeColor: '#FFFFFF',
-        accentColor: '#124E3F',
-        textColor: '#111815',
-        publicZone: '',
-        storeQrUrl: '',
-        storeQrCaption: '',
-        qrToken: '',
-        lastPaymentId: null,
-        inventoryReviewFrequency: 'none',
-        lastInventoryReviewAt: null,
-        nextInventoryReviewDueAt: null,
-        ratingAvg: 0,
-        ratingCount: 0,
-        hasActivePromotions: false,
-        searchKeywords: '',
-        planTier: 'basic',
-        livePlanActiveUntil: null,
-        isLiveNow: false,
-        liveTitle: '',
-        liveUrl: '',
-        liveScheduledFor: '',
-        liveHighlightText: '',
-        liveStartedAt: null,
-        activatedAt: null,
-        nextPaymentDueAt: null,
-        createdAt: existingCreatedAt,
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        stallRef,
+        buildCleanAvailableStallPayload(existingNumber, existingCreatedAt)
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
     }
+
+    // 2. Clean up subcollections after the stall is released.
+    await cleanupStallSubcollections(stallId);
     return;
   }
 
