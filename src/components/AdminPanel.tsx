@@ -109,12 +109,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     string | null
   >(null);
   const [confirmReleaseDemos, setConfirmReleaseDemos] = useState(false);
+  const [releaseErrorStallId, setReleaseErrorStallId] = useState<string | null>(
+    null
+  );
 
   const demoStalls = useMemo(
     () =>
       stalls.filter(
         (s) =>
           s.occupancyStatus !== 'available' &&
+          !s.rentExempt &&
+          !isMarketSanJudas(s) &&
           (s.businessName.toLowerCase().includes('demo') ||
             s.customCategory.toLowerCase().includes('demo'))
       ),
@@ -493,6 +498,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setBusyId(`release-${stall.id}`);
     setErrorMsg(null);
     setFeedback(null);
+    setReleaseErrorStallId(null);
     try {
       await adminUpdateStallSubscription({
         stallId: stall.id,
@@ -512,6 +518,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         `Casilla #${stall.stallNumber}${stall.businessName ? ` (${stall.businessName})` : ''} liberada y disponible nuevamente.`
       );
     } catch (err) {
+      setReleaseErrorStallId(stall.id);
       setErrorMsg(
         err instanceof Error
           ? err.message
@@ -1190,6 +1197,46 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* Tab 3: All Stalls Control */}
       {activeTab === 'stalls' && (
         <div className="space-y-3">
+          {demoStalls.length > 0 && (
+            <div className="rounded-2xl border border-red-200 bg-red-50/75 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs sm:text-sm font-semibold text-red-950">
+                Tienes <strong>{demoStalls.length}</strong> casilla(s) demo activa(s) listas para liberar.
+              </div>
+              {confirmReleaseDemos ? (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busyId === 'release-all-demos'}
+                    onClick={() => void handleReleaseAllDemos()}
+                    className="min-h-[34px] px-3 rounded-xl bg-red-700 text-white text-xs font-bold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {busyId === 'release-all-demos'
+                      ? 'Liberando...'
+                      : `Sí, liberar ${demoStalls.length} demo(s)`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === 'release-all-demos'}
+                    onClick={() => setConfirmReleaseDemos(false)}
+                    className="min-h-[34px] px-2.5 rounded-xl bg-white border border-red-200 text-red-800 text-xs font-semibold hover:bg-red-100 transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReleaseDemos(true)}
+                  disabled={busyId !== null}
+                  className="min-h-[36px] px-3.5 rounded-xl bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>Liberar todas las demos ({demoStalls.length})</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {stalls.map((stall) => {
             const subState = getEffectiveSubscriptionState(stall);
             const overdueDays = getDaysOverdue(stall.nextPaymentDueAt);
@@ -1467,6 +1514,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </div>
                   )}
                 </div>
+
+                {releaseErrorStallId === stall.id && errorMsg && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-900">
+                    {errorMsg}
+                  </div>
+                )}
               </div>
             );
           })}

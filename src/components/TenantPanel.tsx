@@ -60,8 +60,9 @@ import {
   type StallStaffMember,
 } from '../types/kiosko';
 import {
-  cancelOrderAsOwner,
   adminAssignMarketSanJudasOwner,
+  adminUpdateStallSubscription,
+  cancelOrderAsOwner,
   computeFileSha256,
   getStallPrivateContact,
   getStallSecurityConfig,
@@ -273,12 +274,15 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sanJudasGmail, setSanJudasGmail] = useState('');
   const [assigningSanJudas, setAssigningSanJudas] = useState(false);
+  const [confirmReleaseStall, setConfirmReleaseStall] = useState(false);
+  const [releasingStall, setReleasingStall] = useState(false);
   const [activeOrderTracking, setActiveOrderTracking] = useState<Order | null>(
     null
   );
 
   useEffect(() => {
     if (!selectedStall) return;
+    setConfirmReleaseStall(false);
     setBusinessName(selectedStall.businessName);
     setCustomCategory(selectedStall.customCategory);
     setLogoUrl(selectedStall.logoUrl);
@@ -1005,28 +1009,83 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
             </div>
           </div>
 
-          {selectedStall.occupancyStatus === 'occupied' &&
-            (isOwnerMode ||
-              (activeOperator.mode === 'staff' &&
-                activeOperator.staff.role === 'gerente')) && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const nextOpen = !isOpen;
-                  setIsOpen(nextOpen);
-                  await updateStallSettings(selectedStall.id, {
-                    isOpen: nextOpen,
-                  });
-                }}
-                className={`min-h-[44px] px-4 py-2 rounded-2xl font-bold text-xs sm:text-sm transition cursor-pointer shadow-xs ${
-                  isOpen
-                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                    : 'bg-red-600 hover:bg-red-700 text-white'
-                }`}
-              >
-                Estado: {isOpen ? 'Abierto' : 'Cerrado'} · Cambiar
-              </button>
-            )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {selectedStall.occupancyStatus === 'occupied' &&
+              (isOwnerMode ||
+                (activeOperator.mode === 'staff' &&
+                  activeOperator.staff.role === 'gerente')) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const nextOpen = !isOpen;
+                    setIsOpen(nextOpen);
+                    await updateStallSettings(selectedStall.id, {
+                      isOpen: nextOpen,
+                    });
+                  }}
+                  className={`min-h-[44px] px-4 py-2 rounded-2xl font-bold text-xs sm:text-sm transition cursor-pointer shadow-xs ${
+                    isOpen
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-red-600 hover:bg-red-700 text-white'
+                  }`}
+                >
+                  Estado: {isOpen ? 'Abierto' : 'Cerrado'} · Cambiar
+                </button>
+              )}
+
+            {isAdminOwner &&
+              selectedStall.occupancyStatus !== 'available' &&
+              (confirmReleaseStall ? (
+                <div className="inline-flex items-center gap-1.5 rounded-2xl border border-red-200 bg-red-50 px-2 py-1.5">
+                  <button
+                    type="button"
+                    disabled={releasingStall}
+                    onClick={async () => {
+                      setReleasingStall(true);
+                      setErrorMsg(null);
+                      setFeedback(null);
+                      try {
+                        await adminUpdateStallSubscription({
+                          stallId: selectedStall.id,
+                          subscriptionStatus: 'none',
+                          releaseToAvailable: true,
+                        });
+                        setConfirmReleaseStall(false);
+                        onBack();
+                      } catch (err) {
+                        setErrorMsg(
+                          err instanceof Error
+                            ? err.message
+                            : `No se pudo liberar la Casilla #${selectedStall.stallNumber}.`
+                        );
+                      } finally {
+                        setReleasingStall(false);
+                      }
+                    }}
+                    className="min-h-[34px] px-3 rounded-xl bg-red-700 text-white text-xs font-bold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {releasingStall ? 'Liberando...' : 'Confirmar liberar'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={releasingStall}
+                    onClick={() => setConfirmReleaseStall(false)}
+                    className="min-h-[34px] px-2.5 rounded-xl border border-red-200 bg-white text-red-800 text-xs font-semibold hover:bg-red-100 transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReleaseStall(true)}
+                  className="min-h-[44px] px-4 py-2 rounded-2xl border border-red-200 bg-red-50 text-red-700 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 hover:bg-red-100 transition cursor-pointer shadow-xs"
+                >
+                  <XCircle className="w-4 h-4 shrink-0" />
+                  <span>Liberar casilla</span>
+                </button>
+              ))}
+          </div>
         </div>
 
         {/* Active Operator / Role Bar */}

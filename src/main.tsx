@@ -45,13 +45,23 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       }
 
       // Comprobar actualizaciones periódicamente cuando haya conexión
-      window.setInterval(() => {
-        if (navigator.onLine) {
-          void registration.update().catch(() => {});
-        }
-      }, 30 * 60 * 1000);
+      let lastUpdateCheck = Date.now();
+      const checkForSwUpdate = () => {
+        if (!navigator.onLine) return;
+        const now = Date.now();
+        if (now - lastUpdateCheck < 60 * 1000) return;
+        lastUpdateCheck = now;
+        void registration.update().catch(() => {});
+      };
+
+      window.setInterval(checkForSwUpdate, 30 * 60 * 1000);
+
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) checkForSwUpdate();
+      });
 
       window.addEventListener('online', () => {
+        lastUpdateCheck = Date.now();
         void registration.update().catch(() => {});
       });
     },
