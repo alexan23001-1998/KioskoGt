@@ -2712,6 +2712,49 @@ export async function adminUpdateStallSubscription(params: {
     params;
 
   if (releaseToAvailable) {
+    // Best-effort cleanup of stall subcollections & staff lookup docs so the released stall starts completely clean.
+    const cleanupPaths = [
+      ['stalls', stallId, 'products'],
+      ['stalls', stallId, 'promotions'],
+      ['stalls', stallId, 'staff'],
+    ] as const;
+
+    for (const segs of cleanupPaths) {
+      try {
+        const snap = await getDocs(collection(db, segs[0], segs[1], segs[2]));
+        const refs = snap.docs.map((d) => d.ref);
+        for (let i = 0; i < refs.length; i += 450) {
+          const batch = writeBatch(db);
+          refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+          await batch.commit();
+        }
+      } catch {
+        // Continue releasing the stall even if a subcollection is empty or inaccessible.
+      }
+    }
+
+    try {
+      const assignSnap = await getDocs(
+        query(collection(db, 'staffAssignments'), where('stallId', '==', stallId))
+      );
+      const refs = assignSnap.docs.map((d) => d.ref);
+      for (let i = 0; i < refs.length; i += 450) {
+        const batch = writeBatch(db);
+        refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+
+    for (const privateDocId of ['contact', 'security'] as const) {
+      try {
+        await deleteDoc(doc(db, 'stalls', stallId, 'private', privateDocId));
+      } catch {
+        // Ignore missing doc
+      }
+    }
+
     try {
       await updateDoc(doc(db, 'stalls', stallId), {
         occupancyStatus: 'available',
@@ -2746,6 +2789,9 @@ export async function adminUpdateStallSubscription(params: {
         storeQrCaption: '',
         qrToken: '',
         lastPaymentId: null,
+        inventoryReviewFrequency: 'none',
+        lastInventoryReviewAt: null,
+        nextInventoryReviewDueAt: null,
         ratingAvg: 0,
         ratingCount: 0,
         hasActivePromotions: false,

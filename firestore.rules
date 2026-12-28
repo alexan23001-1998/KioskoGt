@@ -29,7 +29,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isEmailVerified() && (
-        request.auth.token.email == 'alexan23001@gmail.com' ||
+        ('email' in request.auth.token && request.auth.token.email.lower() == 'alexan23001@gmail.com') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -992,12 +992,7 @@ service cloud.firestore {
           );
         allow delete: if isValidId(stallId)
           && isValidId(docId)
-          && isEmailVerified()
-          && isAdmin()
-          && (
-            docId == 'contact'
-            || (docId == 'security' && getStall(stallId).businessName == 'Market San Judas' && getStall(stallId).rentExempt == true)
-          );
+          && isAdmin();
       }
 
       // 3b. Products Subcollection (Active storefront read; Owner & authorized staff management)
@@ -1006,14 +1001,16 @@ service cloud.firestore {
           && isValidId(productId)
           && isSignedIn()
           && (
-            isStallOwner(stallId)
+            isAdmin()
+            || isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente', 'bodega', 'cajero', 'repartidor'])
             || isStallCurrentlyActive(getStall(stallId))
           );
         allow list: if isValidId(stallId)
           && isSignedIn()
           && (
-            isStallOwner(stallId)
+            isAdmin()
+            || isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente', 'bodega', 'cajero', 'repartidor'])
             || isStallCurrentlyActive(getStall(stallId))
           );
@@ -1063,13 +1060,13 @@ service cloud.firestore {
         allow delete: if isValidId(stallId)
           && isValidId(productId)
           && isEmailVerified()
-          && (isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'bodega']));
+          && (isAdmin() || isStallOwner(stallId) || hasStaffRole(stallId, ['gerente', 'bodega']));
       }
 
-      // 3c. Staff & Roles Subcollection (STRICTLY Owner only)
+      // 3c. Staff & Roles Subcollection (Owner & Admin for cleanup on release)
       match /staff/{staffId} {
-        allow get: if isValidId(stallId) && isValidId(staffId) && isSignedIn() && isStallOwner(stallId);
-        allow list: if isValidId(stallId) && isSignedIn() && isStallOwner(stallId);
+        allow get: if isValidId(stallId) && isValidId(staffId) && isSignedIn() && (isAdmin() || isStallOwner(stallId));
+        allow list: if isValidId(stallId) && isSignedIn() && (isAdmin() || isStallOwner(stallId));
         allow create: if isValidId(stallId)
           && isValidId(staffId)
           && isEmailVerified()
@@ -1089,7 +1086,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isStallOwner(stallId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'role', 'pinHash', 'active', 'updatedAt']);
-        allow delete: if isValidId(stallId) && isValidId(staffId) && isEmailVerified() && isStallOwner(stallId);
+        allow delete: if isValidId(stallId) && isValidId(staffId) && isEmailVerified() && (isAdmin() || isStallOwner(stallId));
       }
 
       // 3d. Cash Closings Subcollection (Owner + gerente/cajero)
@@ -1154,14 +1151,16 @@ service cloud.firestore {
           && isValidId(promoId)
           && isSignedIn()
           && (
-            isStallOwner(stallId)
+            isAdmin()
+            || isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente'])
             || isStallCurrentlyActive(getStall(stallId))
           );
         allow list: if isValidId(stallId)
           && isSignedIn()
           && (
-            isStallOwner(stallId)
+            isAdmin()
+            || isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente'])
             || isStallCurrentlyActive(getStall(stallId))
           );
@@ -1193,7 +1192,7 @@ service cloud.firestore {
         allow delete: if isValidId(stallId)
           && isValidId(promoId)
           && isEmailVerified()
-          && (isStallOwner(stallId) || hasStaffRole(stallId, ['gerente']));
+          && (isAdmin() || isStallOwner(stallId) || hasStaffRole(stallId, ['gerente']));
       }
 
       // 3h. Immutable Internal Audit Log Subcollection (Owner reads; Owner & active staff append)

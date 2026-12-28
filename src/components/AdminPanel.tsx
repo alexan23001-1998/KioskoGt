@@ -105,6 +105,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [lastCreatedDemoId, setLastCreatedDemoId] = useState<string | null>(
     null
   );
+  const [confirmReleaseStallId, setConfirmReleaseStallId] = useState<
+    string | null
+  >(null);
+  const [confirmReleaseDemos, setConfirmReleaseDemos] = useState(false);
+
+  const demoStalls = useMemo(
+    () =>
+      stalls.filter(
+        (s) =>
+          s.occupancyStatus !== 'available' &&
+          (s.businessName.toLowerCase().includes('demo') ||
+            s.customCategory.toLowerCase().includes('demo'))
+      ),
+    [stalls]
+  );
 
   useEffect(() => {
     if (!demoStallId && availableStalls.length > 0) {
@@ -474,6 +489,70 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const handleReleaseStall = async (stall: Stall) => {
+    setBusyId(`release-${stall.id}`);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      await adminUpdateStallSubscription({
+        stallId: stall.id,
+        subscriptionStatus: 'none',
+        releaseToAvailable: true,
+      });
+      setConfirmReleaseStallId(null);
+      setContactsMap((prev) => {
+        const next = { ...prev };
+        delete next[stall.id];
+        return next;
+      });
+      if (lastCreatedDemoId === stall.id) {
+        setLastCreatedDemoId(null);
+      }
+      setFeedback(
+        `Casilla #${stall.stallNumber}${stall.businessName ? ` (${stall.businessName})` : ''} liberada y disponible nuevamente.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : `No se pudo liberar la Casilla #${stall.stallNumber}.`
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReleaseAllDemos = async () => {
+    if (demoStalls.length === 0) return;
+    setBusyId('release-all-demos');
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const releasedNumbers: number[] = [];
+      for (const demo of demoStalls) {
+        await adminUpdateStallSubscription({
+          stallId: demo.id,
+          subscriptionStatus: 'none',
+          releaseToAvailable: true,
+        });
+        releasedNumbers.push(demo.stallNumber);
+      }
+      setConfirmReleaseDemos(false);
+      setLastCreatedDemoId(null);
+      setFeedback(
+        `Se liberaron ${releasedNumbers.length} casilla(s) demo (#${releasedNumbers.join(', #')}). Ya están disponibles.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No se pudieron liberar las casillas demo.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -536,6 +615,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <Sparkles className="w-4 h-4" />
             <span>{showDemoCreator ? 'Cerrar Demo' : 'Crear Negocio Demo'}</span>
           </button>
+          {demoStalls.length > 0 &&
+            (confirmReleaseDemos ? (
+              <div className="inline-flex items-center gap-1.5 rounded-2xl bg-red-50 border border-red-200 px-2 py-1.5">
+                <button
+                  type="button"
+                  disabled={busyId === 'release-all-demos'}
+                  onClick={() => void handleReleaseAllDemos()}
+                  className="min-h-[32px] px-3 rounded-xl bg-red-700 text-white text-xs font-bold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
+                >
+                  {busyId === 'release-all-demos'
+                    ? 'Liberando...'
+                    : `Sí, liberar ${demoStalls.length} demo(s)`}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === 'release-all-demos'}
+                  onClick={() => setConfirmReleaseDemos(false)}
+                  className="min-h-[32px] px-2.5 rounded-xl bg-white border border-red-200 text-red-800 text-xs font-semibold hover:bg-red-100 transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmReleaseDemos(true)}
+                disabled={busyId !== null}
+                className="inline-flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-100 transition cursor-pointer shadow-xs disabled:opacity-60"
+              >
+                <XCircle className="w-4 h-4" />
+                <span>Liberar demos ({demoStalls.length})</span>
+              </button>
+            ))}
           <button
             type="button"
             onClick={() => void handleAddStallsBatch(12)}
@@ -732,13 +844,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 flex flex-wrap items-center justify-between gap-3 text-sm font-semibold text-emerald-950">
           <span>{feedback}</span>
           {lastCreatedDemoId && (
-            <button
-              type="button"
-              onClick={() => onOpenTenant(lastCreatedDemoId)}
-              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#124E3F] text-white text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
-            >
-              Probar ajustes del Demo
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenTenant(lastCreatedDemoId)}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#124E3F] text-white text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
+              >
+                Probar ajustes del Demo
+              </button>
+              {(() => {
+                const demo = stalls.find((s) => s.id === lastCreatedDemoId);
+                if (!demo || demo.occupancyStatus === 'available') return null;
+                return (
+                  <button
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={() => void handleReleaseStall(demo)}
+                    className="min-h-[38px] px-4 py-1.5 rounded-xl border border-red-200 bg-white text-red-700 text-xs font-bold hover:bg-red-50 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {busyId === `release-${demo.id}`
+                      ? 'Liberando...'
+                      : 'Liberar demo'}
+                  </button>
+                );
+              })()}
+            </div>
           )}
         </div>
       )}
@@ -1303,19 +1433,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void adminUpdateStallSubscription({
-                            stallId: stall.id,
-                            subscriptionStatus: 'none',
-                            releaseToAvailable: true,
-                          })
-                        }
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 transition cursor-pointer"
-                      >
-                        Liberar casilla
-                      </button>
+                      {confirmReleaseStallId === stall.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId === `release-${stall.id}`}
+                            onClick={() => void handleReleaseStall(stall)}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-700 text-white text-xs font-bold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
+                          >
+                            {busyId === `release-${stall.id}`
+                              ? 'Liberando...'
+                              : 'Confirmar liberar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === `release-${stall.id}`}
+                            onClick={() => setConfirmReleaseStallId(null)}
+                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyId !== null}
+                          onClick={() => setConfirmReleaseStallId(stall.id)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 transition cursor-pointer disabled:opacity-60"
+                        >
+                          Liberar casilla
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
