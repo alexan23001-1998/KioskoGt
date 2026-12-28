@@ -184,8 +184,11 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
     [ownedStalls, selectedStallId]
   );
 
+  const isAdminOwner =
+    user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
   const isActualStallOwner = Boolean(
-    selectedStall && selectedStall.ownerId === user.uid
+    selectedStall && (selectedStall.ownerId === user.uid || isAdminOwner)
   );
 
   const matchedStaffAssignment = useMemo(() => {
@@ -248,8 +251,6 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
   const [textColor, setTextColor] = useState('#111815');
   const [savingSettings, setSavingSettings] = useState(false);
   const [attachingZigi, setAttachingZigi] = useState(false);
-  const isAdminOwner =
-    user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
   // Order receipt review & cancel state
   const [zoomedReceiptOrder, setZoomedReceiptOrder] = useState<Order | null>(null);

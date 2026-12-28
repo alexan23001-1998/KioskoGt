@@ -662,7 +662,16 @@ function KioskoAppContent() {
         {activeView === 'tenant' && (
           <TenantPanel
             user={user}
-            ownedStalls={accessibleStalls}
+            ownedStalls={
+              isAdmin &&
+              tenantInitialStallId &&
+              !accessibleStalls.some((s) => s.id === tenantInitialStallId)
+                ? [
+                    ...stalls.filter((s) => s.id === tenantInitialStallId),
+                    ...accessibleStalls,
+                  ]
+                : accessibleStalls
+            }
             staffAssignments={staffAssignments}
             initialStallId={tenantInitialStallId}
             onBack={() => setActiveView('grid')}

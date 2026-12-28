@@ -1432,15 +1432,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                   {stall.occupancyStatus !== 'available' && (
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {stall.ownerId === user.uid && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenTenant(stall.id)}
-                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#124E3F] text-[#FCD34D] text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
-                        >
-                          Probar ajustes
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenTenant(stall.id)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#124E3F] text-[#FCD34D] text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
+                      >
+                        {stall.ownerId === user.uid
+                          ? 'Probar ajustes'
+                          : 'Administrar'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => void handleLoadContact(stall.id)}
