@@ -1845,7 +1845,7 @@ export const StorefrontModal: React.FC<StorefrontModalProps> = ({
                                     )}
                                     {isRestricted18 && isAdult && (
                                       <p className="text-[10px] font-semibold text-rose-700 mt-1">
-                                        Se solicitará DPI físico al entregar
+                                        DPI físico opcional al entregar (según criterio del comercio)
                                       </p>
                                     )}
 

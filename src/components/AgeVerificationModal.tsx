@@ -144,7 +144,7 @@ export const AgeVerificationModal: React.FC<AgeVerificationModalProps> = ({
             )}
 
             <p className="text-[11px] text-[#111815]/55 leading-snug">
-              Este dato queda guardado de forma permanente en tu cuenta. El comercio también podrá solicitar DPI físico al entregar.
+              Este dato queda guardado de forma permanente en tu cuenta. Solicitar DPI físico al entregar es opcional y queda a criterio del comercio.
             </p>
 
             <div className="flex gap-2">
