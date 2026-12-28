@@ -84,6 +84,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [showAgeModal, setShowAgeModal] = useState(false);
   const [savingPhone, setSavingPhone] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
 
   // Identity & Trust state
   const [displayNameInput, setDisplayNameInput] = useState(
@@ -288,10 +289,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     e.preventDefault();
     setSavingPhone(true);
     setSavedNotice(false);
+    setPhoneError(null);
     try {
       await updateUserPhone(user.uid, phone);
       onProfileUpdated?.({ phone: phone.trim().slice(0, 30) });
       setSavedNotice(true);
+    } catch {
+      setPhoneError('No se pudo guardar tu teléfono. Intenta de nuevo.');
     } finally {
       setSavingPhone(false);
     }
@@ -526,6 +530,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {savedNotice && (
           <p className="text-xs font-semibold text-emerald-700">
             Teléfono actualizado correctamente.
+          </p>
+        )}
+        {phoneError && (
+          <p className="text-xs font-semibold text-red-700 break-words">
+            {phoneError}
           </p>
         )}
 

@@ -24,12 +24,12 @@ service cloud.firestore {
     }
 
     function isEmailVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
     }
 
     function isAdmin() {
       return isEmailVerified() && (
-        ('email' in request.auth.token && request.auth.token.email.lower() == 'alexan23001@gmail.com') ||
+        request.auth.token.get('email', '').lower() == 'alexan23001@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -260,6 +260,74 @@ service cloud.firestore {
         && (!('nextPaymentDueAt' in data) || data.nextPaymentDueAt == null || data.nextPaymentDueAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminStallPatch(data, prev, changed) {
+      return changed.hasOnly([
+          'subscriptionStatus', 'isOpen', 'occupancyStatus', 'nextPaymentDueAt',
+          'activatedAt', 'qrToken', 'rentExempt', 'monthlyFee', 'planTier',
+          'livePlanActiveUntil', 'isLiveNow', 'liveStartedAt',
+          'ownerId', 'pendingOwnerEmail', 'claimedOwnerEmail', 'ownershipClaimed', 'updatedAt'
+        ])
+        && (!changed.hasAny(['subscriptionStatus']) || data.subscriptionStatus in ['none', 'active', 'overdue', 'suspended'])
+        && (!changed.hasAny(['occupancyStatus']) || data.occupancyStatus in ['available', 'pending', 'occupied'])
+        && (!changed.hasAny(['isOpen']) || data.isOpen is bool)
+        && (!changed.hasAny(['nextPaymentDueAt']) || data.nextPaymentDueAt == null || data.nextPaymentDueAt is timestamp)
+        && (!changed.hasAny(['activatedAt']) || data.activatedAt == null || data.activatedAt is timestamp)
+        && (!changed.hasAny(['qrToken']) || (data.qrToken is string && data.qrToken.size() <= 60 && data.qrToken.matches('^[a-zA-Z0-9_\\-]*$')))
+        && (!changed.hasAny(['rentExempt']) || data.rentExempt is bool)
+        && (!changed.hasAny(['monthlyFee']) || ((data.monthlyFee is int || data.monthlyFee is float) && data.monthlyFee >= 0 && data.monthlyFee <= 10000))
+        && (!changed.hasAny(['planTier']) || data.planTier in ['basic', 'live_plus'])
+        && (!changed.hasAny(['livePlanActiveUntil']) || data.livePlanActiveUntil == null || data.livePlanActiveUntil is timestamp)
+        && (!changed.hasAny(['isLiveNow']) || data.isLiveNow is bool)
+        && (!changed.hasAny(['liveStartedAt']) || data.liveStartedAt == null || data.liveStartedAt is timestamp)
+        && (!changed.hasAny(['ownerId']) || (
+          data.ownerId is string
+          && data.ownerId.size() <= 128
+          && (
+            data.ownerId == ''
+            || (
+              prev.get('businessName', '') == 'Market San Judas'
+              && prev.get('rentExempt', false) == true
+              && data.ownerId != request.auth.uid
+            )
+            || (prev.get('ownerId', '') == '' && data.ownerId == request.auth.uid)
+          )
+        ))
+        && (!changed.hasAny(['pendingOwnerEmail']) || (data.pendingOwnerEmail is string && data.pendingOwnerEmail.size() <= 180))
+        && (!changed.hasAny(['claimedOwnerEmail']) || (data.claimedOwnerEmail is string && data.claimedOwnerEmail.size() <= 180))
+        && (!changed.hasAny(['ownershipClaimed']) || data.ownershipClaimed is bool);
+    }
+
+    function isValidAdminStallResetToAvailable(data, changed) {
+      return data.occupancyStatus == 'available'
+        && data.subscriptionStatus == 'none'
+        && data.ownerId == ''
+        && data.businessName == ''
+        && data.businessType == 'none'
+        && data.monthlyFee == 0
+        && changed.hasOnly([
+          'occupancyStatus', 'subscriptionStatus', 'ownerId', 'businessName',
+          'businessType', 'customCategory', 'monthlyFee', 'publicZone',
+          'storeQrUrl', 'storeQrCaption', 'qrToken', 'updatedAt'
+        ]);
+    }
+
+    function isAllowedAdminStallUpdate(data, prev) {
+      return data.updatedAt == request.time
+        && (
+          isValidAdminStallPatch(data, prev, data.diff(prev).affectedKeys())
+          || isValidAdminStallResetToAvailable(data, data.diff(prev).affectedKeys())
+          || (
+            isValidStall(data)
+            && (
+              (data.occupancyStatus == 'available' && data.ownerId == '')
+              || prev.get('ownerId', '') == ''
+              || prev.get('ownerId', '') == request.auth.uid
+              || prev.get('occupancyStatus', '') != 'occupied'
+            )
+          )
+        );
     }
 
     function isValidStallContact(data) {
@@ -698,20 +766,19 @@ service cloud.firestore {
 
       allow update: if isValidId(stallId)
         && isEmailVerified()
-        && isValidStall(incoming())
         && (
-          incoming().stallNumber == existing().stallNumber
-          || (isAdmin() && (!('stallNumber' in existing()) || !(existing().stallNumber is int)))
-        )
-        && (
-          incoming().createdAt == existing().createdAt
-          || (isAdmin() && (!('createdAt' in existing()) || !(existing().createdAt is timestamp)))
-        )
-        && incoming().updatedAt == request.time
-        && (
-          // Admin full management (approving rentals, renewing dates, suspending/reactivating)
-          isAdmin()
+          // Admin management (status, rent exemption, live plan, payment approval, release, Market San Judas transfer)
+          (
+            isAdmin()
+            && isAllowedAdminStallUpdate(incoming(), existing())
+          )
           ||
+          (
+            isValidStall(incoming())
+            && incoming().stallNumber == existing().stallNumber
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
           // Action A: Merchant claims an available stall upon verified Zigi payment (auto-release)
           (
             existing().occupancyStatus == 'available'
@@ -946,6 +1013,8 @@ service cloud.firestore {
             && incoming().businessName == ''
             && incoming().businessType == 'none'
             && incoming().monthlyFee == 0
+          )
+            )
           )
         );
 

@@ -18,7 +18,6 @@ import {
   type UserProfile,
 } from './types/kiosko';
 import {
-  adminEnsureMinimumStalls,
   adminSeedMarketplace,
   claimMarketSanJudasOwnership,
   ensureUserProfile,
@@ -76,7 +75,6 @@ function KioskoAppContent() {
   const [legalTab, setLegalTab] = useState<'terms' | 'privacy' | 'support'>('terms');
   const [rentBannerDismissed, setRentBannerDismissed] = useState(false);
   const rentAlertPlayedRef = useRef(false);
-  const autoExpandedRef = useRef(false);
   const [qrNotice, setQrNotice] = useState<string | null>(null);
   const [pendingQrTarget, setPendingQrTarget] = useState<{
     casilla: string;
@@ -136,7 +134,6 @@ function KioskoAppContent() {
         setProfile(null);
         setIsAdmin(false);
         setStalls([]);
-        autoExpandedRef.current = false;
       }
       setAuthReady(true);
     });
@@ -178,14 +175,6 @@ function KioskoAppContent() {
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
   }, [authReady, user, profile]);
-
-  useEffect(() => {
-    if (!isAdmin || autoExpandedRef.current) return;
-    if (stalls.length > 0 && stalls.length < 36) {
-      autoExpandedRef.current = true;
-      void adminEnsureMinimumStalls(stalls, 36).catch(console.error);
-    }
-  }, [isAdmin, stalls]);
 
   useEffect(() => {
     if (!user || !pendingQrTarget || stalls.length === 0) return;

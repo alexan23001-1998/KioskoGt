@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Store,
+  Trash2,
   UserCheck,
   X,
   XCircle,
@@ -44,6 +45,7 @@ import {
   adminCreateAvailableStall,
   adminCreateAvailableStallsBatch,
   adminCreateDemoBusiness,
+  adminDeleteStall,
   adminEnsureMarketSanJudas,
   adminGrantOrRevokeLivePlan,
   adminRejectLivePlanRequest,
@@ -135,6 +137,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [confirmReleaseStallId, setConfirmReleaseStallId] = useState<
     string | null
   >(null);
+  const [confirmDeleteStallId, setConfirmDeleteStallId] = useState<
+    string | null
+  >(null);
   const [confirmReleaseDemos, setConfirmReleaseDemos] = useState(false);
   const [releaseErrorStallId, setReleaseErrorStallId] = useState<string | null>(
     null
@@ -222,9 +227,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo actualizar la verificación de identidad.'
+        formatAdminError(
+          err,
+          'No se pudo actualizar la verificación de identidad.'
+        )
       );
     } finally {
       setBusyId(null);
@@ -232,8 +238,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleLoadContact = async (stallId: string) => {
-    const contact = await getStallPrivateContact(stallId);
-    setContactsMap((prev) => ({ ...prev, [stallId]: contact }));
+    setErrorMsg(null);
+    try {
+      const contact = await getStallPrivateContact(stallId);
+      setContactsMap((prev) => ({ ...prev, [stallId]: contact }));
+    } catch (err) {
+      setErrorMsg(
+        formatAdminError(err, 'No se pudo cargar el contacto privado.')
+      );
+    }
   };
 
   const handleApprove = async (payment: ZigiPayment) => {
@@ -241,10 +254,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (!stall) return;
     setBusyId(payment.id);
     setFeedback(null);
+    setErrorMsg(null);
     try {
       await adminApprovePayment(payment, stall);
       setFeedback(
         `Pago ${payment.zigiReference} aprobado. Casilla #${stall.stallNumber} habilitada por 30 días.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        formatAdminError(
+          err,
+          `No se pudo aprobar el pago ${payment.zigiReference}.`
+        )
       );
     } finally {
       setBusyId(null);
@@ -255,6 +276,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const stall = stalls.find((s) => s.id === payment.stallId);
     setBusyId(payment.id);
     setFeedback(null);
+    setErrorMsg(null);
     try {
       await adminRejectPayment(
         payment,
@@ -262,6 +284,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         'Referencia Zigi no encontrada en estado de cuenta.'
       );
       setFeedback(`Pago ${payment.zigiReference} rechazado.`);
+    } catch (err) {
+      setErrorMsg(
+        formatAdminError(
+          err,
+          `No se pudo rechazar el pago ${payment.zigiReference}.`
+        )
+      );
     } finally {
       setBusyId(null);
     }
@@ -280,7 +309,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'No se pudo aprobar el plan Live.'
+        formatAdminError(err, 'No se pudo aprobar el plan Live.')
       );
     } finally {
       setBusyId(null);
@@ -290,12 +319,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const handleRejectLiveRequest = async (req: LivePlanRequest) => {
     setBusyId(req.id);
     setFeedback(null);
+    setErrorMsg(null);
     try {
       await adminRejectLivePlanRequest(
         req.id,
         'Referencia Zigi no verificada. Contacta a soporte o reenvía tu comprobante.'
       );
       setFeedback(`Solicitud Live ${req.zigiReference} rechazada.`);
+    } catch (err) {
+      setErrorMsg(
+        formatAdminError(err, 'No se pudo rechazar la solicitud Live.')
+      );
     } finally {
       setBusyId(null);
     }
@@ -314,7 +348,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'No se pudo actualizar el plan Live.'
+        formatAdminError(err, 'No se pudo actualizar el plan Live.')
       );
     } finally {
       setBusyId(null);
@@ -327,9 +361,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       0
     );
     setBusyId('add-stall');
+    setErrorMsg(null);
+    setFeedback(null);
     try {
       await adminCreateAvailableStall(maxNum + 1);
       setFeedback(`Casilla #${maxNum + 1} creada como Espacio Disponible.`);
+    } catch (err) {
+      setErrorMsg(
+        formatAdminError(err, `No se pudo crear la Casilla #${maxNum + 1}.`)
+      );
     } finally {
       setBusyId(null);
     }
@@ -341,12 +381,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       0
     );
     setBusyId(`add-batch-${count}`);
+    setErrorMsg(null);
+    setFeedback(null);
     try {
       await adminCreateAvailableStallsBatch(maxNum + 1, count);
       setFeedback(
         count === 1
           ? `Casilla #${maxNum + 1} creada como Espacio Disponible.`
           : `${count} espacios nuevos creados (#${maxNum + 1} al #${maxNum + count}).`
+      );
+    } catch (err) {
+      setErrorMsg(
+        formatAdminError(err, 'No se pudieron crear los nuevos espacios.')
       );
     } finally {
       setBusyId(null);
@@ -388,9 +434,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo crear el negocio Demo.'
+        formatAdminError(err, 'No se pudo crear el negocio Demo.')
       );
     } finally {
       setBusyId(null);
@@ -427,9 +471,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo crear el Demo de Micro negocios.'
+        formatAdminError(err, 'No se pudo crear el Demo de Micro negocios.')
       );
     } finally {
       setBusyId(null);
@@ -458,9 +500,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo configurar Market San Judas.'
+        formatAdminError(err, 'No se pudo configurar Market San Judas.')
       );
     } finally {
       setBusyId(null);
@@ -481,9 +521,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo actualizar la exención de renta.'
+        formatAdminError(err, 'No se pudo actualizar la exención de renta.')
       );
     } finally {
       setBusyId(null);
@@ -512,9 +550,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo asignar el correo Gmail.'
+        formatAdminError(err, 'No se pudo asignar el correo Gmail.')
       );
     } finally {
       setBusyId(null);
@@ -550,6 +586,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         formatAdminError(
           err,
           `No se pudo liberar la Casilla #${stall.stallNumber}.`
+        )
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteStall = async (stall: Stall) => {
+    setBusyId(`delete-${stall.id}`);
+    setErrorMsg(null);
+    setFeedback(null);
+    setReleaseErrorStallId(null);
+    try {
+      await adminDeleteStall(stall);
+      setConfirmDeleteStallId(null);
+      setConfirmReleaseStallId(null);
+      setContactsMap((prev) => {
+        const next = { ...prev };
+        delete next[stall.id];
+        return next;
+      });
+      if (lastCreatedDemoId === stall.id) {
+        setLastCreatedDemoId(null);
+      }
+      setFeedback(
+        `Casilla #${stall.stallNumber}${stall.businessName ? ` (${stall.businessName})` : ''} eliminada definitivamente.`
+      );
+    } catch (err) {
+      setReleaseErrorStallId(stall.id);
+      setErrorMsg(
+        formatAdminError(
+          err,
+          `No se pudo eliminar la Casilla #${stall.stallNumber}.`
         )
       );
     } finally {
@@ -740,7 +809,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               Panel de Administrador KioskoGT
             </h1>
             <p className="text-xs text-[#111815]/65 mt-0.5">
-              Dueño y Administrador: {ADMIN_EMAIL} · Validación de pagos Zigi, liberación de casillas y control de vencimientos (regla de 3 días).
+              Administrador: {ADMIN_EMAIL} · Validación de pagos Zigi, suspensión, liberación y eliminación de casillas (sin acceso al interior privado de casillas alquiladas).
             </p>
           </div>
         </div>
@@ -1226,7 +1295,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       {rep.status === 'pending' ? (
                         <button
                           type="button"
-                          onClick={() => void adminResolveLiveReport(rep.id)}
+                          onClick={async () => {
+                            setErrorMsg(null);
+                            try {
+                              await adminResolveLiveReport(rep.id);
+                            } catch (err) {
+                              setErrorMsg(
+                                formatAdminError(
+                                  err,
+                                  'No se pudo marcar el reporte como revisado.'
+                                )
+                              );
+                            }
+                          }}
                           className="min-h-[36px] px-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold cursor-pointer"
                         >
                           Marcar revisado
@@ -1430,146 +1511,190 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     )}
                   </div>
 
-                  {stall.occupancyStatus !== 'available' && (
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {stall.ownerId === user.uid && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => onOpenTenant(stall.id)}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#124E3F] text-[#FCD34D] text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
-                          >
-                            Probar ajustes
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleLoadContact(stall.id)}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#124E3F]/15 text-xs font-semibold text-[#111815] hover:bg-[#E6F2EC] transition cursor-pointer"
-                          >
-                            Ver contacto
-                          </button>
-                        </>
-                      )}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {stall.occupancyStatus !== 'available' && (
+                      <>
+                        {stall.ownerId === user.uid && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onOpenTenant(stall.id)}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#124E3F] text-[#FCD34D] text-xs font-bold hover:bg-[#0C3A2E] transition cursor-pointer"
+                            >
+                              Probar ajustes
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleLoadContact(stall.id)}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#124E3F]/15 text-xs font-semibold text-[#111815] hover:bg-[#E6F2EC] transition cursor-pointer"
+                            >
+                              Ver contacto
+                            </button>
+                          </>
+                        )}
 
-                      {!stall.rentExempt && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyId !== null}
-                            onClick={() =>
-                              void handleQuickSubUpdate(
-                                stall,
-                                { subscriptionStatus: 'active', daysOffsetFromNow: 30 },
-                                `Casilla #${stall.stallNumber} renovada +30 días.`
-                              )
-                            }
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 hover:bg-emerald-800 transition cursor-pointer disabled:opacity-60"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            <span>Renovar +30d</span>
-                          </button>
+                        {!stall.rentExempt && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busyId !== null}
+                              onClick={() =>
+                                void handleQuickSubUpdate(
+                                  stall,
+                                  { subscriptionStatus: 'active', daysOffsetFromNow: 30 },
+                                  `Casilla #${stall.stallNumber} renovada +30 días.`
+                                )
+                              }
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 hover:bg-emerald-800 transition cursor-pointer disabled:opacity-60"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>Renovar +30d</span>
+                            </button>
 
-                          <button
-                            type="button"
-                            disabled={busyId !== null}
-                            onClick={() =>
-                              void handleQuickSubUpdate(
-                                stall,
-                                { subscriptionStatus: 'active', daysOffsetFromNow: -4 },
-                                `Casilla #${stall.stallNumber} puesta en atraso (>3d) para pruebas.`
-                              )
-                            }
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold flex items-center gap-1 hover:bg-amber-700 transition cursor-pointer disabled:opacity-60"
-                            title="Poner fecha de pago hace 4 días para probar suspensión automática"
-                          >
-                            <CalendarClock className="w-3.5 h-3.5" />
-                            <span>Simular &gt;3d atraso</span>
-                          </button>
-                        </>
-                      )}
+                            <button
+                              type="button"
+                              disabled={busyId !== null}
+                              onClick={() =>
+                                void handleQuickSubUpdate(
+                                  stall,
+                                  { subscriptionStatus: 'active', daysOffsetFromNow: -4 },
+                                  `Casilla #${stall.stallNumber} puesta en atraso (>3d) para pruebas.`
+                                )
+                              }
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold flex items-center gap-1 hover:bg-amber-700 transition cursor-pointer disabled:opacity-60"
+                              title="Poner fecha de pago hace 4 días para probar suspensión automática"
+                            >
+                              <CalendarClock className="w-3.5 h-3.5" />
+                              <span>Simular &gt;3d atraso</span>
+                            </button>
+                          </>
+                        )}
 
-                      <button
-                        type="button"
-                        disabled={busyId === `exempt-${stall.id}`}
-                        onClick={() => void handleToggleRentExempt(stall)}
-                        className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
-                          stall.rentExempt
-                            ? 'border-[#124E3F]/20 bg-[#E6F2EC] text-[#124E3F] hover:bg-[#D5E8DF]'
-                            : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50'
-                        }`}
-                      >
-                        {stall.rentExempt ? 'Cobrar renta' : 'Exonerar renta'}
-                      </button>
+                        <button
+                          type="button"
+                          disabled={busyId === `exempt-${stall.id}`}
+                          onClick={() => void handleToggleRentExempt(stall)}
+                          className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+                            stall.rentExempt
+                              ? 'border-[#124E3F]/20 bg-[#E6F2EC] text-[#124E3F] hover:bg-[#D5E8DF]'
+                              : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {stall.rentExempt ? 'Cobrar renta' : 'Exonerar renta'}
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={busyId !== null}
-                        onClick={() =>
-                          void handleQuickSubUpdate(
-                            stall,
-                            { subscriptionStatus: 'suspended' },
-                            `Casilla #${stall.stallNumber} suspendida.`
-                          )
-                        }
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
-                      >
-                        Suspender
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={busyId === `live-${stall.id}`}
-                        onClick={() =>
-                          void handleGrantLivePlan(
-                            stall,
-                            hasActiveLivePlan(stall) ? null : 30
-                          )
-                        }
-                        className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
-                          hasActiveLivePlan(stall)
-                            ? 'border border-red-200 bg-red-50 text-red-800 hover:bg-red-100'
-                            : 'bg-red-600 text-white hover:bg-red-700'
-                        }`}
-                      >
-                        <Radio className="w-3.5 h-3.5" />
-                        <span>
-                          {hasActiveLivePlan(stall) ? 'Revocar Live' : '+30d Live'}
-                        </span>
-                      </button>
-
-                      {confirmReleaseStallId === stall.id ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busyId === `release-${stall.id}`}
-                            onClick={() => void handleReleaseStall(stall)}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-700 text-white text-xs font-bold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
-                          >
-                            {busyId === `release-${stall.id}`
-                              ? 'Liberando...'
-                              : 'Confirmar liberar'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === `release-${stall.id}`}
-                            onClick={() => setConfirmReleaseStallId(null)}
-                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition cursor-pointer"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      ) : (
                         <button
                           type="button"
                           disabled={busyId !== null}
-                          onClick={() => setConfirmReleaseStallId(stall.id)}
-                          className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 transition cursor-pointer disabled:opacity-60"
+                          onClick={() =>
+                            void handleQuickSubUpdate(
+                              stall,
+                              { subscriptionStatus: 'suspended' },
+                              `Casilla #${stall.stallNumber} suspendida.`
+                            )
+                          }
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
                         >
-                          Liberar casilla
+                          Suspender
                         </button>
-                      )}
-                    </div>
-                  )}
+
+                        <button
+                          type="button"
+                          disabled={busyId === `live-${stall.id}`}
+                          onClick={() =>
+                            void handleGrantLivePlan(
+                              stall,
+                              hasActiveLivePlan(stall) ? null : 30
+                            )
+                          }
+                          className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
+                            hasActiveLivePlan(stall)
+                              ? 'border border-red-200 bg-red-50 text-red-800 hover:bg-red-100'
+                              : 'bg-red-600 text-white hover:bg-red-700'
+                          }`}
+                        >
+                          <Radio className="w-3.5 h-3.5" />
+                          <span>
+                            {hasActiveLivePlan(stall) ? 'Revocar Live' : '+30d Live'}
+                          </span>
+                        </button>
+
+                        {confirmReleaseStallId === stall.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busyId === `release-${stall.id}`}
+                              onClick={() => void handleReleaseStall(stall)}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-700 text-white text-xs font-bold hover:bg-red-800 transition cursor-pointer disabled:opacity-60"
+                            >
+                              {busyId === `release-${stall.id}`
+                                ? 'Liberando...'
+                                : 'Confirmar liberar'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === `release-${stall.id}`}
+                              onClick={() => setConfirmReleaseStallId(null)}
+                              className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId !== null}
+                            onClick={() => {
+                              setConfirmDeleteStallId(null);
+                              setConfirmReleaseStallId(stall.id);
+                            }}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 transition cursor-pointer disabled:opacity-60"
+                          >
+                            Liberar casilla
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    {confirmDeleteStallId === stall.id ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyId === `delete-${stall.id}`}
+                          onClick={() => void handleDeleteStall(stall)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-red-900 text-white text-xs font-bold inline-flex items-center gap-1 hover:bg-black transition cursor-pointer disabled:opacity-60"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {busyId === `delete-${stall.id}`
+                              ? 'Eliminando...'
+                              : 'Confirmar eliminar'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === `delete-${stall.id}`}
+                          onClick={() => setConfirmDeleteStallId(null)}
+                          className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId !== null}
+                        onClick={() => {
+                          setConfirmReleaseStallId(null);
+                          setConfirmDeleteStallId(stall.id);
+                        }}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-300 bg-red-50 text-red-900 text-xs font-bold inline-flex items-center gap-1 hover:bg-red-100 transition cursor-pointer disabled:opacity-60"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Eliminar casilla</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {releaseErrorStallId === stall.id && errorMsg && (

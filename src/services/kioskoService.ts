@@ -21,6 +21,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  auth,
   db,
   googleProvider,
   handleFirestoreError,
@@ -94,6 +95,62 @@ function isTransientFirestoreNetworkError(error: unknown): boolean {
     msg.includes('the client is offline') ||
     msg.includes('Could not reach Cloud Firestore backend')
   );
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error) return false;
+  const code =
+    typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'permission-denied' ||
+    msg.toLowerCase().includes('missing or insufficient permissions')
+  );
+}
+
+function logStallWriteFailure(
+  action: string,
+  stallId: string,
+  error: unknown,
+  fields?: string[]
+): void {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  console.warn('[KioskoGT stall write denied]', {
+    action,
+    stallId,
+    code,
+    fields: fields || [],
+    email: auth.currentUser?.email || null,
+    emailVerified: auth.currentUser?.emailVerified ?? null,
+  });
+}
+
+async function runAdminStallWrite<T>(
+  action: string,
+  stallId: string,
+  fields: string[],
+  op: () => Promise<T>
+): Promise<T> {
+  try {
+    return await op();
+  } catch (error) {
+    if (isPermissionDeniedError(error) && auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true);
+        return await op();
+      } catch (retryError) {
+        logStallWriteFailure(action, stallId, retryError, fields);
+        throw retryError;
+      }
+    }
+    logStallWriteFailure(action, stallId, error, fields);
+    throw error;
+  }
 }
 
 export async function ensureUserProfile(
@@ -1225,6 +1282,7 @@ export async function updateStallSettings(
   try {
     await updateDoc(doc(db, 'stalls', stallId), cleanPatch);
   } catch (error) {
+    logStallWriteFailure('updateStallSettings', stallId, error, Object.keys(cleanPatch));
     handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
   }
 }
@@ -1237,6 +1295,11 @@ export async function syncStallSuspension(stallId: string): Promise<void> {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    logStallWriteFailure('syncStallSuspension', stallId, error, [
+      'subscriptionStatus',
+      'isOpen',
+      'updatedAt',
+    ]);
     handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
   }
 }
@@ -2929,9 +2992,15 @@ export async function adminUpdateStallSubscription(params: {
 
     // 1. Reset stall to available FIRST so privacy rules allow cleanup ONLY on released stalls.
     try {
-      await setDoc(
-        stallRef,
-        buildCleanAvailableStallPayload(existingNumber, existingCreatedAt)
+      await runAdminStallWrite(
+        'adminReleaseStall',
+        stallId,
+        ['full_reset_available'],
+        () =>
+          setDoc(
+            stallRef,
+            buildCleanAvailableStallPayload(existingNumber, existingCreatedAt)
+          )
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
@@ -2960,9 +3029,69 @@ export async function adminUpdateStallSubscription(params: {
   }
 
   try {
-    await updateDoc(doc(db, 'stalls', stallId), updatePayload);
+    await runAdminStallWrite(
+      `adminUpdateSub:${subscriptionStatus}`,
+      stallId,
+      Object.keys(updatePayload),
+      () => updateDoc(doc(db, 'stalls', stallId), updatePayload)
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+  }
+}
+
+export async function adminDeleteStall(stall: Stall): Promise<void> {
+  const stallRef = doc(db, 'stalls', stall.id);
+
+  // If the stall is occupied/pending, release it first so rules permit subcollection cleanup without exposing tenant data.
+  if (stall.occupancyStatus !== 'available' || stall.ownerId !== '') {
+    let existingNumber = stall.stallNumber || Number(stall.id.replace(/[^0-9]/g, '')) || 1;
+    let existingCreatedAt: unknown = serverTimestamp();
+
+    try {
+      const existingSnap = await getDoc(stallRef);
+      if (existingSnap.exists()) {
+        const data = existingSnap.data();
+        if (
+          typeof data.stallNumber === 'number' &&
+          Number.isInteger(data.stallNumber) &&
+          data.stallNumber >= 1 &&
+          data.stallNumber <= 500
+        ) {
+          existingNumber = data.stallNumber;
+        }
+        if (data.createdAt instanceof Timestamp) {
+          existingCreatedAt = data.createdAt;
+        }
+      }
+    } catch {
+      // Fallback to parsed stall number and serverTimestamp.
+    }
+
+    try {
+      await runAdminStallWrite(
+        'adminDeleteStallRelease',
+        stall.id,
+        ['full_reset_available'],
+        () =>
+          setDoc(
+            stallRef,
+            buildCleanAvailableStallPayload(existingNumber, existingCreatedAt)
+          )
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+    }
+  }
+
+  await cleanupStallSubcollections(stall.id);
+
+  try {
+    await runAdminStallWrite('adminDeleteStall', stall.id, ['delete'], () =>
+      deleteDoc(stallRef)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `stalls/${stall.id}`);
   }
 }
 
@@ -2992,7 +3121,12 @@ export async function adminSetStallRentExempt(
       };
 
   try {
-    await updateDoc(doc(db, 'stalls', stall.id), payload);
+    await runAdminStallWrite(
+      exempt ? 'adminSetRentExempt:true' : 'adminSetRentExempt:false',
+      stall.id,
+      Object.keys(payload),
+      () => updateDoc(doc(db, 'stalls', stall.id), payload)
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
   }
@@ -3032,8 +3166,13 @@ export async function adminEnsureMarketSanJudas(
   }
 
   const qrToken = generateUniqueQrToken(targetStall.stallNumber);
+  const createdAtVal =
+    targetStall.createdAt instanceof Timestamp
+      ? targetStall.createdAt
+      : serverTimestamp();
   const batch = writeBatch(db);
-  batch.update(doc(db, 'stalls', targetStall.id), {
+  batch.set(doc(db, 'stalls', targetStall.id), {
+    ...buildCleanAvailableStallPayload(targetStall.stallNumber, createdAtVal),
     occupancyStatus: 'occupied',
     subscriptionStatus: 'active',
     ownerId: adminUser.uid,
@@ -4186,13 +4325,19 @@ export async function adminGrantOrRevokeLivePlan(
 ): Promise<void> {
   try {
     if (daysToAdd === null) {
-      await updateDoc(doc(db, 'stalls', stall.id), {
-        planTier: 'basic',
-        livePlanActiveUntil: null,
-        isLiveNow: false,
-        liveStartedAt: null,
-        updatedAt: serverTimestamp(),
-      });
+      await runAdminStallWrite(
+        'adminRevokeLivePlan',
+        stall.id,
+        ['planTier', 'livePlanActiveUntil', 'isLiveNow', 'liveStartedAt', 'updatedAt'],
+        () =>
+          updateDoc(doc(db, 'stalls', stall.id), {
+            planTier: 'basic',
+            livePlanActiveUntil: null,
+            isLiveNow: false,
+            liveStartedAt: null,
+            updatedAt: serverTimestamp(),
+          })
+      );
       return;
     }
     const baseMs =
@@ -4200,11 +4345,17 @@ export async function adminGrantOrRevokeLivePlan(
         ? stall.livePlanActiveUntil.toMillis()
         : Date.now();
     const activeUntil = new Date(baseMs + daysToAdd * 24 * 60 * 60 * 1000);
-    await updateDoc(doc(db, 'stalls', stall.id), {
-      planTier: 'live_plus',
-      livePlanActiveUntil: Timestamp.fromDate(activeUntil),
-      updatedAt: serverTimestamp(),
-    });
+    await runAdminStallWrite(
+      'adminGrantLivePlan',
+      stall.id,
+      ['planTier', 'livePlanActiveUntil', 'updatedAt'],
+      () =>
+        updateDoc(doc(db, 'stalls', stall.id), {
+          planTier: 'live_plus',
+          livePlanActiveUntil: Timestamp.fromDate(activeUntil),
+          updatedAt: serverTimestamp(),
+        })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
   }

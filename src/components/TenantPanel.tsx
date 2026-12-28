@@ -354,7 +354,9 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
       selectedStall.subscriptionStatus !== 'suspended' &&
       getDaysOverdue(selectedStall.nextPaymentDueAt) > 3
     ) {
-      void syncStallSuspension(selectedStall.id);
+      void syncStallSuspension(selectedStall.id).catch(() => {
+        // Non-blocking background sync; UI already shows overdue status.
+      });
     }
 
     return () => {
@@ -578,7 +580,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
           });
           setIsPinLocked(false);
           setPinInput('');
-          setFeedback('Acceso desbloqueado en Modo Dueño.');
+          setFeedback('Acceso desbloqueado como propietario de la casilla.');
           return;
         }
       }
@@ -599,6 +601,10 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
 
       setPinError(
         'Contraseña o PIN incorrecto, o el empleado se encuentra inactivo.'
+      );
+    } catch {
+      setPinError(
+        'No se pudo verificar el PIN en este momento. Intenta de nuevo.'
       );
     } finally {
       setPinChecking(false);
@@ -682,7 +688,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
       setFeedback(
         newPin.length >= 4
           ? 'PIN de dueño restablecido y sesión desbloqueada.'
-          : 'Modo Dueño restaurado con tu cuenta Google verificada.'
+          : 'Acceso de propietario restaurado con tu cuenta Google verificada.'
       );
     } catch (err) {
       setRecoveryError(
@@ -1025,11 +1031,20 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
+                    const prevOpen = isOpen;
                     const nextOpen = !isOpen;
                     setIsOpen(nextOpen);
-                    await updateStallSettings(selectedStall.id, {
-                      isOpen: nextOpen,
-                    });
+                    setErrorMsg(null);
+                    try {
+                      await updateStallSettings(selectedStall.id, {
+                        isOpen: nextOpen,
+                      });
+                    } catch {
+                      setIsOpen(prevOpen);
+                      setErrorMsg(
+                        'No se pudo actualizar el estado de la tienda. Intenta de nuevo.'
+                      );
+                    }
                   }}
                   className={`min-h-[44px] px-4 py-2 rounded-2xl font-bold text-xs sm:text-sm transition cursor-pointer shadow-xs ${
                     isOpen
@@ -1111,7 +1126,7 @@ export const TenantPanel: React.FC<TenantPanelProps> = ({
               )}
               <span className="font-semibold text-[#111815]">
                 {isOwnerMode
-                  ? `Modo Dueño (${operatorName}) · Acceso total`
+                  ? `Propietario de la casilla (${operatorName})`
                   : matchedStaffAssignment
                     ? `Acceso por Gmail: ${operatorName} · Rol: ${operatorRoleLabel}`
                     : `Operador activo: ${operatorName} · Rol: ${operatorRoleLabel}`}

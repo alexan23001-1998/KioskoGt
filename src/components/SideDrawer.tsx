@@ -94,7 +94,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
               <p className="text-xs text-white/65 truncate">{userEmail}</p>
               {isAdmin && (
                 <p className="text-[11px] font-semibold text-[#FCD34D] truncate mt-0.5">
-                  Administrador y Dueño
+                  Administrador
                 </p>
               )}
             </div>
