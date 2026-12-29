@@ -43,7 +43,9 @@ service cloud.firestore {
     }
 
     function isStallOwner(stallId) {
-      return isSignedIn() && getStall(stallId).ownerId == request.auth.uid;
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/stalls/$(stallId))
+        && getStall(stallId).ownerId == request.auth.uid;
     }
 
     function isStallReleasedOrAdminOwned(stallId) {
@@ -66,6 +68,7 @@ service cloud.firestore {
     function hasStaffRole(stallId, roles) {
       return isEmailVerified()
         && 'email' in request.auth.token
+        && exists(/databases/$(database)/documents/stalls/$(stallId))
         && exists(staffAssignmentPath(stallId))
         && get(staffAssignmentPath(stallId)).data.active == true
         && get(staffAssignmentPath(stallId)).data.email == request.auth.token.email.lower()
@@ -307,23 +310,46 @@ service cloud.firestore {
         && data.businessName == ''
         && data.businessType == 'none'
         && data.monthlyFee == 0
+        && (!changed.hasAny(['isOpen']) || data.isOpen == false)
         && changed.hasOnly([
           'occupancyStatus', 'subscriptionStatus', 'ownerId', 'businessName',
-          'businessType', 'customCategory', 'monthlyFee', 'publicZone',
-          'storeQrUrl', 'storeQrCaption', 'qrToken', 'updatedAt'
+          'businessType', 'customCategory', 'monthlyFee', 'rentExempt',
+          'pendingOwnerEmail', 'claimedOwnerEmail', 'ownershipClaimed',
+          'logoUrl', 'isOpen', 'scheduleText', 'deliveryType', 'deliveryFee',
+          'deliveryWorkersCount', 'allowPickup', 'minOrderAmount', 'coverageZones',
+          'estimatedDeliveryText', 'paymentMethods', 'paymentQrs', 'bankAccounts',
+          'themeColor', 'accentColor', 'textColor', 'publicZone', 'storeQrUrl',
+          'storeQrCaption', 'qrToken', 'lastPaymentId',
+          'inventoryReviewFrequency', 'lastInventoryReviewAt',
+          'nextInventoryReviewDueAt', 'ratingAvg', 'ratingCount',
+          'hasActivePromotions', 'searchKeywords', 'planTier',
+          'livePlanActiveUntil', 'isLiveNow', 'liveTitle', 'livePlatform',
+          'liveUrl', 'liveScheduledFor', 'liveHighlightText', 'liveStartedAt',
+          'activatedAt', 'nextPaymentDueAt', 'updatedAt'
         ]);
+    }
+
+    function isValidAdminStallRelease(data) {
+      return data.occupancyStatus == 'available'
+        && data.subscriptionStatus == 'none'
+        && data.ownerId == ''
+        && data.isOpen == false
+        && data.businessName == ''
+        && data.businessType == 'none'
+        && data.monthlyFee == 0
+        && isValidStall(data);
     }
 
     function isAllowedAdminStallUpdate(data, prev) {
       return data.updatedAt == request.time
         && (
-          isValidAdminStallPatch(data, prev, data.diff(prev).affectedKeys())
+          isValidAdminStallRelease(data)
+          || isValidAdminStallPatch(data, prev, data.diff(prev).affectedKeys())
           || isValidAdminStallResetToAvailable(data, data.diff(prev).affectedKeys())
           || (
             isValidStall(data)
             && (
-              (data.occupancyStatus == 'available' && data.ownerId == '')
-              || prev.get('ownerId', '') == ''
+              prev.get('ownerId', '') == ''
               || prev.get('ownerId', '') == request.auth.uid
               || prev.get('occupancyStatus', '') != 'occupied'
             )
@@ -1098,7 +1124,7 @@ service cloud.firestore {
           && (
             isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente', 'bodega', 'cajero', 'repartidor'])
-            || isStallCurrentlyActive(getStall(stallId))
+            || (exists(/databases/$(database)/documents/stalls/$(stallId)) && isStallCurrentlyActive(getStall(stallId)))
             || isStallReleasedOrAdminOwned(stallId)
           );
         allow list: if isValidId(stallId)
@@ -1106,7 +1132,7 @@ service cloud.firestore {
           && (
             isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente', 'bodega', 'cajero', 'repartidor'])
-            || isStallCurrentlyActive(getStall(stallId))
+            || (exists(/databases/$(database)/documents/stalls/$(stallId)) && isStallCurrentlyActive(getStall(stallId)))
             || isStallReleasedOrAdminOwned(stallId)
           );
         allow create: if isValidId(stallId)
@@ -1248,7 +1274,7 @@ service cloud.firestore {
           && (
             isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente'])
-            || isStallCurrentlyActive(getStall(stallId))
+            || (exists(/databases/$(database)/documents/stalls/$(stallId)) && isStallCurrentlyActive(getStall(stallId)))
             || isStallReleasedOrAdminOwned(stallId)
           );
         allow list: if isValidId(stallId)
@@ -1256,7 +1282,7 @@ service cloud.firestore {
           && (
             isStallOwner(stallId)
             || hasStaffRole(stallId, ['gerente'])
-            || isStallCurrentlyActive(getStall(stallId))
+            || (exists(/databases/$(database)/documents/stalls/$(stallId)) && isStallCurrentlyActive(getStall(stallId)))
             || isStallReleasedOrAdminOwned(stallId)
           );
         allow create: if isValidId(stallId)

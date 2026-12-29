@@ -1282,12 +1282,17 @@ export async function updateStallSettings(
   try {
     await updateDoc(doc(db, 'stalls', stallId), cleanPatch);
   } catch (error) {
-    logStallWriteFailure('updateStallSettings', stallId, error, Object.keys(cleanPatch));
-    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+    const fields = Object.keys(cleanPatch);
+    logStallWriteFailure('updateStallSettings', stallId, error, fields);
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`, {
+      action: 'updateStallSettings',
+      fields,
+    });
   }
 }
 
 export async function syncStallSuspension(stallId: string): Promise<void> {
+  const fields = ['subscriptionStatus', 'isOpen', 'updatedAt'];
   try {
     await updateDoc(doc(db, 'stalls', stallId), {
       subscriptionStatus: 'suspended',
@@ -1295,12 +1300,11 @@ export async function syncStallSuspension(stallId: string): Promise<void> {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    logStallWriteFailure('syncStallSuspension', stallId, error, [
-      'subscriptionStatus',
-      'isOpen',
-      'updatedAt',
-    ]);
-    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+    logStallWriteFailure('syncStallSuspension', stallId, error, fields);
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`, {
+      action: 'syncStallSuspension',
+      fields,
+    });
   }
 }
 
@@ -3004,7 +3008,10 @@ export async function adminUpdateStallSubscription(params: {
           )
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`, {
+        action: 'adminReleaseStall',
+        fields: ['full_reset_available'],
+      });
     }
 
     // 2. Clean up subcollections after the stall is released.
@@ -3029,15 +3036,19 @@ export async function adminUpdateStallSubscription(params: {
     updatePayload.nextPaymentDueAt = Timestamp.fromDate(targetDate);
   }
 
+  const fields = Object.keys(updatePayload);
   try {
     await runAdminStallWrite(
       `adminUpdateSub:${subscriptionStatus}`,
       stallId,
-      Object.keys(updatePayload),
+      fields,
       () => updateDoc(doc(db, 'stalls', stallId), updatePayload)
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`);
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stallId}`, {
+      action: `adminUpdateSub:${subscriptionStatus}`,
+      fields,
+    });
   }
 }
 
@@ -3050,7 +3061,10 @@ export async function adminDeleteStall(stall: Stall): Promise<void> {
       deleteDoc(stallRef)
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `stalls/${stall.id}`);
+    handleFirestoreError(error, OperationType.DELETE, `stalls/${stall.id}`, {
+      action: 'adminDeleteStall',
+      fields: ['delete'],
+    });
   }
 
   // 2. Best-effort cleanup of subcollections now that the stall doc no longer exists.
@@ -3082,15 +3096,19 @@ export async function adminSetStallRentExempt(
         updatedAt: serverTimestamp(),
       };
 
+  const fields = Object.keys(payload);
   try {
     await runAdminStallWrite(
       exempt ? 'adminSetRentExempt:true' : 'adminSetRentExempt:false',
       stall.id,
-      Object.keys(payload),
+      fields,
       () => updateDoc(doc(db, 'stalls', stall.id), payload)
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`, {
+      action: exempt ? 'adminSetRentExempt:true' : 'adminSetRentExempt:false',
+      fields,
+    });
   }
 }
 
@@ -4319,7 +4337,13 @@ export async function adminGrantOrRevokeLivePlan(
         })
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
+    handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`, {
+      action: daysToAdd === null ? 'adminRevokeLivePlan' : 'adminGrantLivePlan',
+      fields:
+        daysToAdd === null
+          ? ['planTier', 'livePlanActiveUntil', 'isLiveNow', 'liveStartedAt', 'updatedAt']
+          : ['planTier', 'livePlanActiveUntil', 'updatedAt'],
+    });
   }
 }
 
