@@ -159,7 +159,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   );
 
   useEffect(() => {
-    if (!demoStallId && availableStalls.length > 0) {
+    if (availableStalls.length === 0) {
+      if (demoStallId) setDemoStallId('');
+      return;
+    }
+    if (!demoStallId || !availableStalls.some((s) => s.id === demoStallId)) {
       setDemoStallId(availableStalls[0].id);
     }
   }, [availableStalls, demoStallId]);
@@ -251,7 +255,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleApprove = async (payment: ZigiPayment) => {
     const stall = stalls.find((s) => s.id === payment.stallId);
-    if (!stall) return;
+    if (!stall) {
+      setFeedback(null);
+      setErrorMsg(
+        `La casilla de este pago (${payment.stallId}) ya fue eliminada. Puedes rechazar el pago para cerrarlo.`
+      );
+      return;
+    }
     setBusyId(payment.id);
     setFeedback(null);
     setErrorMsg(null);
@@ -298,7 +308,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleApproveLiveRequest = async (req: LivePlanRequest) => {
     const stall = stalls.find((s) => s.id === req.stallId);
-    if (!stall) return;
+    if (!stall) {
+      setFeedback(null);
+      setErrorMsg(
+        `La casilla de esta solicitud Live (${req.stallId}) ya fue eliminada. Puedes rechazar la solicitud para cerrarla.`
+      );
+      return;
+    }
     setBusyId(req.id);
     setFeedback(null);
     setErrorMsg(null);

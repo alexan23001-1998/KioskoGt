@@ -48,7 +48,8 @@ service cloud.firestore {
 
     function isStallReleasedOrAdminOwned(stallId) {
       return isAdmin() && (
-        getStall(stallId).occupancyStatus == 'available'
+        !exists(/databases/$(database)/documents/stalls/$(stallId))
+        || getStall(stallId).occupancyStatus == 'available'
         || getStall(stallId).ownerId == ''
         || getStall(stallId).ownerId == request.auth.uid
       );

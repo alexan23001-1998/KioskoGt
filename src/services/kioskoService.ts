@@ -2931,6 +2931,7 @@ async function cleanupStallSubcollections(stallId: string): Promise<void> {
     ['stalls', stallId, 'cashClosings'],
     ['stalls', stallId, 'expenses'],
     ['stalls', stallId, 'auditLogs'],
+    ['stalls', stallId, 'reviews'],
   ] as const;
 
   for (const segs of cleanupPaths) {
@@ -3043,49 +3044,7 @@ export async function adminUpdateStallSubscription(params: {
 export async function adminDeleteStall(stall: Stall): Promise<void> {
   const stallRef = doc(db, 'stalls', stall.id);
 
-  // If the stall is occupied/pending, release it first so rules permit subcollection cleanup without exposing tenant data.
-  if (stall.occupancyStatus !== 'available' || stall.ownerId !== '') {
-    let existingNumber = stall.stallNumber || Number(stall.id.replace(/[^0-9]/g, '')) || 1;
-    let existingCreatedAt: unknown = serverTimestamp();
-
-    try {
-      const existingSnap = await getDoc(stallRef);
-      if (existingSnap.exists()) {
-        const data = existingSnap.data();
-        if (
-          typeof data.stallNumber === 'number' &&
-          Number.isInteger(data.stallNumber) &&
-          data.stallNumber >= 1 &&
-          data.stallNumber <= 500
-        ) {
-          existingNumber = data.stallNumber;
-        }
-        if (data.createdAt instanceof Timestamp) {
-          existingCreatedAt = data.createdAt;
-        }
-      }
-    } catch {
-      // Fallback to parsed stall number and serverTimestamp.
-    }
-
-    try {
-      await runAdminStallWrite(
-        'adminDeleteStallRelease',
-        stall.id,
-        ['full_reset_available'],
-        () =>
-          setDoc(
-            stallRef,
-            buildCleanAvailableStallPayload(existingNumber, existingCreatedAt)
-          )
-      );
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `stalls/${stall.id}`);
-    }
-  }
-
-  await cleanupStallSubcollections(stall.id);
-
+  // 1. Delete the stall document FIRST so permanent removal never fails on legacy fields or update rules.
   try {
     await runAdminStallWrite('adminDeleteStall', stall.id, ['delete'], () =>
       deleteDoc(stallRef)
@@ -3093,6 +3052,9 @@ export async function adminDeleteStall(stall: Stall): Promise<void> {
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `stalls/${stall.id}`);
   }
+
+  // 2. Best-effort cleanup of subcollections now that the stall doc no longer exists.
+  await cleanupStallSubcollections(stall.id);
 }
 
 export async function adminSetStallRentExempt(

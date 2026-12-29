@@ -322,6 +322,16 @@ function KioskoAppContent() {
     [stalls, storefrontStall]
   );
 
+  useEffect(() => {
+    if (stalls.length === 0) return;
+    if (rentTargetStall && !stalls.some((s) => s.id === rentTargetStall.id)) {
+      setRentTargetStall(null);
+    }
+    if (storefrontStall && !stalls.some((s) => s.id === storefrontStall.id)) {
+      setStorefrontStall(null);
+    }
+  }, [stalls, rentTargetStall, storefrontStall]);
+
   const handleReorder = (order: Order) => {
     const target = stalls.find((s) => s.id === order.stallId);
     if (!target || target.occupancyStatus !== 'occupied') {
