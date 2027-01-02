@@ -16,7 +16,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   pendingStallTarget = false,
 }) => {
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#F4F7F4] text-[#111815] flex flex-col justify-between px-5 py-6 md:px-10 md:py-10">
+    <div className="relative min-h-screen overflow-hidden bg-[#F4F7F4] text-[#111815] flex flex-col justify-between px-5 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-10 md:py-10">
       {/* Subtle Ambient Background Wash */}
       <div
         aria-hidden="true"

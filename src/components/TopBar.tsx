@@ -113,7 +113,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const anyAlertActive = soundOn || (pushOn && perm === 'granted');
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-[#124E3F]/95 backdrop-blur-md text-white border-b border-white/10 shadow-[0_4px_20px_-6px_rgba(12,58,46,0.35)]">
+    <header className="sticky top-0 z-30 w-full bg-[#124E3F]/95 backdrop-blur-md text-white border-b border-white/10 shadow-[0_4px_20px_-6px_rgba(12,58,46,0.35)] pt-[env(safe-area-inset-top)]">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <button

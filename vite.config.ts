@@ -31,7 +31,7 @@ export default defineConfig(() => {
           theme_color: '#124E3F',
           background_color: '#F4F7F4',
           display: 'standalone',
-          display_override: ['standalone', 'minimal-ui'],
+          display_override: ['standalone'],
           launch_handler: {
             client_mode: 'focus-existing',
           },
